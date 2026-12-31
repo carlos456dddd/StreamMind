@@ -138,6 +138,34 @@ pub async fn get_stream_info_memories(_pool: &sqlx::MySqlPool, _bot_id: &str) ->
     _result
 }
 
+/// Guarda una muestra nueva de métricas. El `id` lo genera la base de datos.
+pub async fn insert_bot_metrics(
+    pool: &sqlx::MySqlPool,
+    metrics: &BotMetrics,
+) -> Result<u64, anyhow::Error> {
+    let result = sqlx::query!(
+        "
+        INSERT INTO bot_metrics
+            (bot_id, session_id, ctx_tokens_used, ctx_tokens_max, messages_received,
+             messages_accepted, messages_rejected, responses_generated, recorded_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        metrics.bot_id,
+        metrics.session_id,
+        metrics.ctx_tokens_used,
+        metrics.ctx_tokens_max,
+        metrics.messages_received,
+        metrics.messages_accepted,
+        metrics.messages_rejected,
+        metrics.responses_generated,
+        metrics.recorded_at
+    )
+    .execute(pool)
+    .await
+    .context("Error guardando las métricas del bot")?;
+
+    Ok(result.last_insert_id())
+}
+
 pub async fn upsert_bot_metrics(
     _pool: &sqlx::MySqlPool,
     _metrics: BotMetrics,

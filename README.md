@@ -552,6 +552,23 @@ log_rejected_messages = true
  
 ---
  
+## Cómo Ejecutarlo
+
+Desde la raíz del repositorio, sin MySQL ni claves y sin guardar nada:
+
+```sh
+cargo run -p streammind_app -- --demo
+```
+
+Con MySQL, usa el mismo comando sin `-- --demo`. Hacen falta las migraciones aplicadas y estas variables, por ejemplo en un archivo `.env`: `DATABASE_URL`, `HOST_OLLAMA`, `API_KEY`, `LIVE_CHAT_ID` y `CHANNEL_ID`.
+
+De momento los bots contestan con textos de prueba.
+
+- Si `DATABASE_URL` está definida pero MySQL está apagado, la compilación falla. Define `SQLX_OFFLINE=true` para compilar con las consultas guardadas en `.sqlx/`.
+- Si cambias una consulta SQL, actualiza esa carpeta con `cargo sqlx prepare --workspace`.
+
+---
+ 
 ## Estructura del Proyecto
  
 ```

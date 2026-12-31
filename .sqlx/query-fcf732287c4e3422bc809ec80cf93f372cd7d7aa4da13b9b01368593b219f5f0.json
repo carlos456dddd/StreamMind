@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO bot_memories \n            (id, bot_id, session_id, content, memory_type, \n             relevance_score, source, source_name, created_at)\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "fcf732287c4e3422bc809ec80cf93f372cd7d7aa4da13b9b01368593b219f5f0"
+}

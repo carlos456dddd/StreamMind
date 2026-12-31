@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE \n        bot_metrics \n        SET     ctx_tokens_used = ?,\n                ctx_tokens_max  = ?,\n                messages_received = ?,\n                messages_accepted = ?,\n                messages_rejected = ?,\n                responses_generated = ?,\n                recorded_at = ?\n        WHERE \n            id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "911e90cd031fbfb5cd66a37dceef66eb2e758ca2dae68f829c6077fc131b3501"
+}

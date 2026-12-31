@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO bot_metrics\n            (bot_id, session_id, ctx_tokens_used, ctx_tokens_max, messages_received,\n             messages_accepted, messages_rejected, responses_generated, recorded_at)\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "293ebf952ea0a2219c34e9bc0c86588eac4ba9924150ee1175f45f80344dee47"
+}
