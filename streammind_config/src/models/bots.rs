@@ -39,8 +39,8 @@ impl Comprobations for BotConfig {
         let mut _errores: Vec<Error> = vec![];
 
         //Determinamos los rangos si existen
-        let _range_personality_config = 0.0..1.0;
-        let _range_max_tokens = 512..32768;
+        let _range_personality_config = 0.0..=1.0;
+        let _range_max_tokens = 512..=32768;
 
         // let hash = HashMap::new();
         //Valores que estamso usando

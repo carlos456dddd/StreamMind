@@ -7,8 +7,8 @@ edition = "2024"
 members = [ "streammind_config","streammind_db"]
 
 [dependencies]
-streammind_db = {path = "../StreamMind/streammind_db"}
-streammind_config = {path = "../StreamMind/streammind_config"}
+streammind_db = {path = "streammind_db"}
+streammind_config = {path = "streammind_config"}
 
 [workspace.dependencies]
 sqlx = { version = "0.8.0", features = [ "mysql", "runtime-tokio-rustls", "chrono", "uuid", "migrate" ] }

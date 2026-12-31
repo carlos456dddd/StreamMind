@@ -20,6 +20,7 @@ pub struct MandiBot<'a> {
     pub id: &'a str,
     pub personality_stats: Option<PersonalityStats>,
     pub system_prompt: Option<&'a str>,
+    pub reactivate: bool,
 }
 
 pub struct BotSend<'a> {
@@ -70,6 +71,8 @@ pub fn bot_to_bot_for_changes<'a>(y: &'a BotConfig, d: &'a Bot) -> MandiBot<'a> 
             true => Some(&y.system_prompt.text),
             false => None,
         },
+        //El bot volvió a aparecer en los TOML, así que tiene que estar activo
+        reactivate: d.is_active != Some(true),
     }
 }
 
@@ -252,63 +255,40 @@ pub async fn sync_bots_to_db<'a>(
             None => {}
         }
 
-        let _prompt = match &f.system_prompt {
-            Some(_) => true,
-            None => false,
-        };
-
         let (_keys, _values): (Vec<&str>, Vec<f32>) = send_values.into_iter().unzip();
 
-        let change_key: Vec<String> = _keys.into_iter().map(|f| format!("{} = ?", f)).collect();
+        let mut change_key: Vec<String> = _keys.into_iter().map(|k| format!("{} = ?", k)).collect();
 
-        let keys = if change_key.len() > 0 {
-            Some(change_key.join(", "))
-        } else {
-            None
-        };
-
-        let _query = match keys {
-            Some(g) => Some(match &f.system_prompt {
-                Some(_a) => {
-                    format!(
-                        "UPDATE bots SET {}, system_prompt = ? WHERE id = '{}'",
-                        g, f.id
-                    )
-                }
-                None => format!("UPDATE bots SET {} WHERE id = '{}'", g, f.id),
-            }),
-            None => None,
-        };
-
-        match _query {
-            Some(j) => {
-                let cama = j.as_str();
-
-                let mut sql_query = sqlx::query(cama);
-
-                for v in _values {
-                    println!("Estoy usando : {:?}", &v);
-                    sql_query = sql_query.bind(v);
-                }
-                if _prompt {
-                    sql_query = sql_query.bind(f.system_prompt);
-                }
-
-                let operate = sql_query.execute(_pool).await;
-
-                match operate {
-                    Ok(_) => {
-                        let g = get_bot_by_id(_pool, &f.id).await;
-                        bots_b.push(g);
-                    }
-                    Err(f) => {
-                        _errores.push(anyhow!("Error en insercion tipo: {}", f));
-                    }
-                }
-            }
-            None => {}
+        if f.system_prompt.is_some() {
+            change_key.push("system_prompt = ?".to_string());
         }
+        if f.reactivate {
+            change_key.push("is_active = true".to_string());
+        }
+
+        if !change_key.is_empty() {
+            let _query = format!("UPDATE bots SET {} WHERE id = ?", change_key.join(", "));
+            let mut sql_query = sqlx::query(&_query);
+
+            for v in _values {
+                sql_query = sql_query.bind(v);
+            }
+            if let Some(prompt) = f.system_prompt {
+                sql_query = sql_query.bind(prompt);
+            }
+
+            if let Err(e) = sql_query.bind(f.id).execute(_pool).await {
+                _errores.push(anyhow!("Error al actualizar el bot {}: {}", f.id, e));
+                continue;
+            }
+        }
+
+        //Se devuelve siempre, aunque no haya cambiado: quien llama necesita todos los bots activos
+        bots_b.push(get_bot_by_id(_pool, f.id).await);
     }
 
-    Ok(bots_b)
+    match _errores.is_empty() {
+        true => Ok(bots_b),
+        false => Err(_errores),
+    }
 }

@@ -128,13 +128,12 @@ pub async fn get_stream_info_memories(_pool: &sqlx::MySqlPool, _bot_id: &str) ->
         BotMemories,
         r#"SELECT id, bot_id, session_id, memory_type AS "memory_type: MemoryType", content, source AS "memory_source: MemorySource",source_name, relevance_score, created_at
        FROM bot_memories 
-     WHERE bot_id = ? AND memory_type = 'neutral'"#,
+     WHERE bot_id = ? AND memory_type = 'stream_info'"#,
         _bot_id
     )
     .fetch_all(_pool)
     .await
     .unwrap();
-    println!("Se sabe que {:?}", &_result);
     //No sabía que resitrabael compilador solo la parte de el vector parece que solo pide eso para pasar desapercibido
     _result
 }
@@ -223,7 +222,7 @@ pub async fn insert_interaction(
     )
     .execute(_pool)
     .await
-    .context("Error en la inserción de datos");
+    .context("Error en la inserción de datos")?;
 
     Ok(_interaction.id.clone())
 
