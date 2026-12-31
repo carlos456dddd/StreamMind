@@ -32,7 +32,7 @@ impl Comprobations for OllamaConfig {
                 f
             )),
         }
-        let _range_temperatura = 0.0..1.0;
+        let _range_temperatura = 0.0..=1.0;
         match _range_temperatura.contains(&self.temperature) {
             true => {}
             false => {

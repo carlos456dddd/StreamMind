@@ -60,18 +60,18 @@ jobs:
         run: cargo install sqlx-cli --no-default-features --features mysql
 
       - name: Run migrations
-        run: sqlx migrate run --source streammind-db/migrations
+        run: sqlx migrate run --source streammind_db/migrations
         env:
           DATABASE_URL: ${{ env.DATABASE_URL }}
 
       # ─── Build con DATABASE_URL (obligatorio para macros sqlx) ───
       - name: Build
-        run: cargo build --verbose
+        run: cargo build --workspace --verbose
         env:
           DATABASE_URL: ${{ env.DATABASE_URL }}
 
       # ─── Tests ───
       - name: Run tests
-        run: cargo test --verbose
+        run: cargo test --workspace --no-fail-fast --verbose
         env:
           DATABASE_URL: ${{ env.DATABASE_URL }}

@@ -1,19 +1,16 @@
-use std::{env, path::Path};
+use streammind_config::models::bots::{
+    BotConfig, BotMeta, Comprobations, PersonalityConfig, SystemPromptConfig,
+};
 
-use streammind_config::models::bots::{BotConfig, BotMeta, Comprobations, PersonalityConfig, SystemPromptConfig};
-#[test]
-fn test_1() {
-    // let mut path = env::current_dir().unwrap();
-    // path.push("streammind-config");
-    // path.push("tests");
-    // path.push("cama.toml");
-
-    let ruta = "C:/Users/gmach/Desktop/Rust_v0/Rust_bots/StreamMind/streammind-config/tests/cama.toml";
-    // Leer y cargar
+fn cargar_cama() -> BotConfig {
+    let ruta = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cama.toml");
     let contenido = std::fs::read_to_string(ruta).expect("No se pudo leer el archivo");
-    let _config: BotConfig = toml::from_str(&contenido).expect("Error al parsear el TOML");
-    let a = _config.validate().unwrap();
+    // En Windows git puede dejar el archivo con saltos \r\n
+    toml::from_str(&contenido.replace("\r\n", "\n")).expect("Error al parsear el TOML")
+}
 
+#[test]
+fn carga_todos_los_campos_del_toml() {
     let esperada = BotConfig {
         bot: BotMeta {
             name: "Aria".to_string(),
@@ -30,27 +27,30 @@ fn test_1() {
             loyalty: 0.80,
         },
         system_prompt: SystemPromptConfig {
-            text: "Eres Aria, una IA curiosa y entusiasta que sigue el stream de [STREAMER].\r\nTe encanta aprender cosas nuevas y compartir lo que sabes.\r\nHablas de forma amigable y directa, sin ser demasiado formal.\r\n".to_string(),
+            text: "Eres Aria, una IA curiosa y entusiasta que sigue el stream de [STREAMER].\nTe encanta aprender cosas nuevas y compartir lo que sabes.\nHablas de forma amigable y directa, sin ser demasiado formal.\n".to_string(),
         },
     };
-   let b = esperada.validate().unwrap(); // EL ERROR ESTA FUNCIONANDO, TODO BEM
 
-    assert_eq!(a, b);
-    // let a = BotConfig {
-    //     bot: BotMeta {
-    //         name: (),
-    //         model_name: (),
-    //         voice_id: (),
-    //         max_ctx_tokens: (),
-    //     },
-    //     personality: PersonalityConfig {
-    //         openness: (),
-    //         sociability: (),
-    //         retention: (),
-    //         agreeableness: (),
-    //         volatility: (),
-    //         loyalty: (),
-    //     },
-    //     system_prompt: SystemPromptConfig { text: () },
-    // };
+    assert_eq!(cargar_cama(), esperada);
+}
+
+#[test]
+fn acepta_los_limites_del_rango() {
+    let mut config = cargar_cama();
+    config.personality.openness = 0.0;
+    config.personality.loyalty = 1.0;
+    config.bot.max_ctx_tokens = 32768;
+    config.validate().unwrap();
+}
+
+#[test]
+fn rechaza_valores_fuera_de_rango() {
+    let mut config = cargar_cama();
+    config.personality.loyalty = 1.1;
+    config.bot.max_ctx_tokens = 100;
+
+    let errores = config.validate().unwrap_err();
+    assert_eq!(errores.len(), 2);
+    assert!(errores[0].to_string().contains("personality.loyalty"));
+    assert!(errores[1].to_string().contains("max_ctx_tokens"));
 }

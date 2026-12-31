@@ -1,4 +1,4 @@
-use std::{env, path::Path};
+use std::env;
 
 use anyhow::anyhow;
 
@@ -28,9 +28,7 @@ impl Comprobations for BotManagerConfig {
 
         let _path = env::current_dir().unwrap();
 
-        let _path_dir = env::current_dir().unwrap();
-        let _path_new = _path_dir.to_str().unwrap();
-        match Path::new(&[_path_new, &self.bots_config_dir].concat()).exists() {
+        match _path.join(&self.bots_config_dir).is_dir() {
             true => {}
             false => errors.push(anyhow!("La dirección colocada no existe")),
         }
