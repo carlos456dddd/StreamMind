@@ -56,8 +56,9 @@ jobs:
 
       # ─── Migraciones ANTES del build ───
       # Necesarias porque sqlx macros validan contra el schema real
+      # Misma versión que sqlx en Cargo.lock; rustls hace falta para el login de MySQL 8
       - name: Install sqlx-cli
-        run: cargo install sqlx-cli --no-default-features --features mysql
+        run: cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features mysql,rustls
 
       - name: Run migrations
         run: sqlx migrate run --source streammind_db/migrations
