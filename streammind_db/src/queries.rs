@@ -138,6 +138,92 @@ pub async fn get_stream_info_memories(_pool: &sqlx::MySqlPool, _bot_id: &str) ->
     _result
 }
 
+/// Los recuerdos más nuevos de un bot, de cualquier stream.
+pub async fn get_recent_memories(
+    pool: &sqlx::MySqlPool,
+    bot_id: &str,
+    limit: u32,
+) -> Result<Vec<BotMemories>, anyhow::Error> {
+    sqlx::query_as!(
+        BotMemories,
+        r#"SELECT id, bot_id, session_id, memory_type AS "memory_type: MemoryType", content, source AS "memory_source: MemorySource", source_name, relevance_score, created_at
+           FROM bot_memories
+           WHERE bot_id = ? AND memory_type <> 'stream_info'
+           ORDER BY created_at DESC LIMIT ?"#,
+        bot_id,
+        limit
+    )
+    .fetch_all(pool)
+    .await
+    .context("Error leyendo los recuerdos del bot")
+}
+
+/// Cuántos recuerdos tiene cada bot.
+pub async fn count_memories(pool: &sqlx::MySqlPool) -> Result<Vec<(String, i64)>, anyhow::Error> {
+    let rows = sqlx::query!("SELECT bot_id, COUNT(*) AS total FROM bot_memories GROUP BY bot_id")
+        .fetch_all(pool)
+        .await
+        .context("Error contando los recuerdos")?;
+    Ok(rows.into_iter().map(|r| (r.bot_id, r.total)).collect())
+}
+
+pub async fn start_session(
+    pool: &sqlx::MySqlPool,
+    id: &str,
+    title: &str,
+) -> Result<(), anyhow::Error> {
+    sqlx::query!(
+        "INSERT INTO stream_sessions (id, stream_title, started_at) VALUES (?, ?, ?)",
+        id,
+        title,
+        chrono::Utc::now().naive_utc()
+    )
+    .execute(pool)
+    .await
+    .context("Error creando la sesión del stream")?;
+    Ok(())
+}
+
+pub async fn end_session(pool: &sqlx::MySqlPool, id: &str) -> Result<(), anyhow::Error> {
+    sqlx::query!(
+        "UPDATE stream_sessions SET ended_at = ? WHERE id = ?",
+        chrono::Utc::now().naive_utc(),
+        id
+    )
+    .execute(pool)
+    .await
+    .context("Error cerrando la sesión del stream")?;
+    Ok(())
+}
+
+/// Guarda una muestra nueva de métricas. El `id` lo genera la base de datos.
+pub async fn insert_bot_metrics(
+    pool: &sqlx::MySqlPool,
+    metrics: &BotMetrics,
+) -> Result<u64, anyhow::Error> {
+    let result = sqlx::query!(
+        "
+        INSERT INTO bot_metrics
+            (bot_id, session_id, ctx_tokens_used, ctx_tokens_max, messages_received,
+             messages_accepted, messages_rejected, responses_generated, recorded_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        metrics.bot_id,
+        metrics.session_id,
+        metrics.ctx_tokens_used,
+        metrics.ctx_tokens_max,
+        metrics.messages_received,
+        metrics.messages_accepted,
+        metrics.messages_rejected,
+        metrics.responses_generated,
+        metrics.recorded_at
+    )
+    .execute(pool)
+    .await
+    .context("Error guardando las métricas del bot")?;
+
+    Ok(result.last_insert_id())
+}
+
 pub async fn upsert_bot_metrics(
     _pool: &sqlx::MySqlPool,
     _metrics: BotMetrics,

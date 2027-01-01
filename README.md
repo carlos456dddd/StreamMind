@@ -552,6 +552,51 @@ log_rejected_messages = true
  
 ---
  
+## Cómo Ejecutarlo
+
+Hace falta Rust 1.94.1 o posterior (`rustup update`). Desde la raíz del repositorio:
+
+| Comando | Qué necesita |
+|---|---|
+| `cargo run -p streammind_app -- --demo` | Nada. Los bots contestan con textos de prueba |
+| `cargo run -p streammind_app` | Claude, Ollama o los dos. MySQL es opcional |
+| `cargo run -p streammind_app -- --sin-mysql` | Lo mismo, sin guardar nada aunque MySQL esté configurado |
+
+Todo se conecta desde la sección **Conexiones** de la ventana, con un botón para probar cada cosa. Los modelos se aplican al guardar; los cambios de MySQL, al volver a abrir la aplicación.
+
+- **Claude:** crea una clave en la [consola de Claude](https://platform.claude.com/settings/keys) y pégala ahí. También se eligen el modelo, el tope de gasto y qué mensajes contesta.
+- **Modelo local:** instala [Ollama](https://ollama.com/download) y descarga el modelo con `ollama pull llama3.2:3b`.
+- **MySQL:** basta con tener el servidor encendido: la aplicación crea la base de datos y las tablas la primera vez.
+
+Lo que guardas queda en el archivo `.env` de la raíz, que Git ignora; no lo compartas, porque lleva tus claves. El chat de YouTube todavía no está conectado.
+
+Con MySQL los bots recuerdan de un stream a otro. Cada bot guarda los mensajes que contesta y, según su `retention`, lo que dice el streamer. Al responder recibe entre 2 y 6 recuerdos: los que más palabras comparten con el mensaje, con preferencia por quien habla y por lo más reciente. Los elige el programa, sin usar ningún modelo.
+
+Los bots avisan cuando se ha gastado el 80% del presupuesto de Claude, cuando se acaba y cuando la PC lleva 30 segundos por encima del 90% de procesador o memoria. Solo conocen esos porcentajes, y solo los comentan con el streamer. Se apaga con `usage_alerts = false`.
+
+### Voz
+
+En Windows, descarga Whisper, Piper, una voz y un modelo (unos 290 MB) en la carpeta `voz/` con:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\instalar-voz.ps1
+```
+
+- **Te escuchan:** al abrir la aplicación el micrófono predeterminado queda encendido. El botón de abajo a la izquierda lo apaga. Di el nombre de un bot para que conteste ese.
+- **Responden hablando:** por el altavoz predeterminado y de uno en uno. Mientras un bot habla, el micrófono no escucha. Si usas auriculares, `listen_while_speaking = true` lo cambia.
+- **Privacidad:** el audio se procesa en tu PC y no se guarda. Lo que dices, ya en texto, sí llega a Claude cuando le toca responder.
+- **Voces:** `voice_id` en el archivo de cada bot. `es_ES-sharvard-medium#1` es una mujer y `#0` un hombre. Hay más en [piper-voices, versión v1.0.0](https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0) (las más nuevas no funcionan con este Piper); deja el `.onnx` y el `.onnx.json` en `voz/voces`.
+- **Licencia de la voz:** `sharvard` es CC BY 3.0, así que hay que citarla, por ejemplo en la descripción del stream: [Sharvard Corpus, Universidad de Edimburgo](https://datashare.ed.ac.uk/handle/10283/574).
+
+Sin esos programas, o con `enabled = false` en `[tts]` y `[stt]`, los bots siguen por escrito. En Linux hace falta `libasound2-dev` para compilar.
+
+La sección `[ai]` de `streammind_config/config/default.toml` decide qué responde Claude, qué responde el modelo local y cuánto se puede gastar como máximo cada vez que se abre la aplicación.
+
+- Si `DATABASE_URL` está definida pero MySQL está apagado, la compilación falla. Define `SQLX_OFFLINE=true` para compilar con las consultas guardadas en `.sqlx/`.
+- Si cambias una consulta SQL, actualiza esa carpeta con `cargo sqlx prepare --workspace`.
+
+---
+ 
 ## Estructura del Proyecto
  
 ```

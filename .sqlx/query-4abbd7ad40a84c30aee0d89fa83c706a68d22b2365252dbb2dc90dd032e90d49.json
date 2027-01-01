@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n    INSERT INTO bots(id, name, voice_id, model_name, system_prompt, openness, sociability, retention, agreeableness, volatility, loyalty, max_ctx_tokens, is_active, created_at ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 14
+    },
+    "nullable": []
+  },
+  "hash": "4abbd7ad40a84c30aee0d89fa83c706a68d22b2365252dbb2dc90dd032e90d49"
+}

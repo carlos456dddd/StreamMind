@@ -1,0 +1,23 @@
+[package]
+name = "streammind_app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anthropic = {workspace = true}
+anyhow = {workspace = true}
+chrono = {workspace = true}
+dotenvy = {workspace = true}
+eframe = {workspace = true}
+sqlx = {workspace = true}
+tokio = {workspace = true}
+tracing = {workspace = true}
+sysinfo = {workspace = true}
+tracing-subscriber = {workspace = true}
+url = {workspace = true}
+streammind_config = {path = "../streammind_config"}
+streammind_core = {path = "../streammind_core"}
+streammind_db = {path = "../streammind_db"}
+streammind_llm = {path = "../streammind_llm"}
+streammind_events = {path = "../streammind_events"}
+streammind_voice = {path = "../streammind_voice"}

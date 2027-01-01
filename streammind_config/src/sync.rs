@@ -76,6 +76,28 @@ pub fn bot_to_bot_for_changes<'a>(y: &'a BotConfig, d: &'a Bot) -> MandiBot<'a> 
     }
 }
 
+/// Bot nuevo, con un UUID propio, a partir de su archivo TOML.
+pub fn new_bot_from_config(f: &BotConfig) -> Bot {
+    Bot {
+        id: uuid::Uuid::new_v4().into(),
+        name: f.bot.name.to_string(),
+        voice_id: Some(f.bot.voice_id.to_string()),
+        model_name: f.bot.model_name.to_string(),
+        system_prompt: f.system_prompt.text.to_string(),
+        personality_stats: PersonalityStats {
+            openness: Some(f.personality.openness),
+            sociability: Some(f.personality.sociability),
+            retention: Some(f.personality.retention),
+            agreeableness: Some(f.personality.agreeableness),
+            volatility: Some(f.personality.volatility),
+            loyalty: Some(f.personality.loyalty),
+        },
+        max_ctx_tokens: Some(f.bot.max_ctx_tokens.try_into().unwrap_or(0)),
+        is_active: Some(true),
+        created_at: Some(chrono::Utc::now().naive_utc().with_nanosecond(0).unwrap()),
+    }
+}
+
 pub async fn sync_bots_to_db<'a>(
     _pool: &sqlx::MySqlPool,
     _configs: &'a Vec<BotConfig>,
@@ -153,24 +175,7 @@ pub async fn sync_bots_to_db<'a>(
     //Para control de errores, sería mejor usar una función un contro de errores un result y con anyhow :)
     let botijas: Vec<Bot> = _respuesta1
         .into_iter()
-        .map(|f| Bot {
-            id: uuid::Uuid::new_v4().into(),
-            name: f.bot.name.to_string(),
-            voice_id: Some(f.bot.voice_id.to_string()),
-            model_name: f.bot.model_name.to_string(),
-            system_prompt: f.system_prompt.text.to_string(),
-            personality_stats: PersonalityStats {
-                openness: Some(f.personality.openness),
-                sociability: Some(f.personality.sociability),
-                retention: Some(f.personality.retention),
-                agreeableness: Some(f.personality.agreeableness),
-                volatility: Some(f.personality.volatility),
-                loyalty: Some(f.personality.loyalty),
-            },
-            max_ctx_tokens: Some(f.bot.max_ctx_tokens.try_into().unwrap_or(0)),
-            is_active: Some(true),
-            created_at: Some(chrono::Utc::now().naive_utc().with_nanosecond(0).unwrap()),
-        })
+        .map(new_bot_from_config)
         .collect();
 
     //Ahora tendría que usar la wea fome esa para realizar una insersión multiple

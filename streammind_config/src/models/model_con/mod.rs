@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod database;
 pub mod ollama;
 pub mod youtube;

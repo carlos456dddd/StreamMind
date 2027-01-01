@@ -1,0 +1,2 @@
+# sqlx compara las migraciones byte a byte
+*.sql text eol=lf

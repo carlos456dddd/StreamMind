@@ -17,6 +17,19 @@ connect_timeout_secs = 5
 run_migrations       = true        
 
 
+# Quién responde. Si el elegido falla, lo cubre el otro.
+[ai]
+use_claude           = true
+use_local            = true                # Ollama, en tu PC
+claude_model         = "claude-haiku-5-5"  # o claude-sonnet-5-6, claude-opus-5-6 (más caros)
+# Qué responde Claude; el resto lo hace el modelo local:
+#   "streamer" cuando hablas tú, "mentions" cuando el chat nombra a un bot,
+#   "chat" el resto del chat, "bots" la charla entre bots
+claude_for           = ["streamer", "mentions"]
+max_session_usd      = 0.10                # Tope de gasto cada vez que abres la aplicación
+usage_alerts         = true                # Los bots avisan del gasto y de la carga de la PC
+
+
 [ollama]
 host                 = "HOST_OLLAMA"
 default_model        = "llama3.2:3b"   
@@ -36,17 +49,24 @@ ignore_bots          = true
 
 
 
+# Voz. Los programas se descargan con scripts/instalar-voz.ps1
 [tts]
+enabled              = true
 engine               = "piper"
-piper_binary         = "/src/models"     
-piper_models_dir     = "/src/models/model_con"            
+piper_binary         = "../voz/piper/piper"
+piper_models_dir     = "../voz/voces"
 elevenlabs_api_key   = ""                          
 audio_output_device  = "default"                   
 audio_queue_timeout_ms = 30000                     
 
 [stt]
 enabled              = true
-whisper_model        = "base"
+whisper_model        = "small"          # tiny, base, small, medium o large: más grande entiende mejor y carga más
+# Frase de ejemplo con las palabras que más dices, para que las escriba bien
+hint                 = "Hazme un script en PowerShell para abrir una carpeta, revisa el código y mira cuánto usa el procesador."
+whisper_binary       = "../voz/whisper/whisper-cli"
+whisper_models_dir   = "../voz/whisper"
+listen_while_speaking = false           # true solo con auriculares, o los bots se oirán a sí mismos
 language             = "es"            
 silence_threshold_ms = 1200            
 min_speech_ms        = 300             
@@ -55,9 +75,9 @@ vad_enabled          = true
 
 [bot_manager]
 max_bots              = 10           
-max_bot_to_bot_turns  = 3              
+max_bot_to_bot_turns  = 1              # Los bots acompañan al streamer: entre ellos, lo justo
 bot_cooldown_ms       = 3000           
-response_timeout_ms   = 15000         
+response_timeout_ms   = 30000         
 bots_config_dir       = "./config/bots" 
 streamer_priority     = true           
 broadcast_bot_messages = true          

@@ -6,7 +6,7 @@ use sqlx;
 pub struct BotMetrics {
     pub id: u64,
     pub bot_id: String,
-    pub session_id: String,
+    pub session_id: Option<String>,
     pub ctx_tokens_used: Option<u32>,
     pub ctx_tokens_max: Option<u32>,
     pub messages_received: u32,

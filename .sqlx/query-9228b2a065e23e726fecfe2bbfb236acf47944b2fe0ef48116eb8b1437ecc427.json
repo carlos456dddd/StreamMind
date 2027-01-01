@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE stream_sessions SET ended_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9228b2a065e23e726fecfe2bbfb236acf47944b2fe0ef48116eb8b1437ecc427"
+}

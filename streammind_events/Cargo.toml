@@ -1,0 +1,10 @@
+[package]
+name = "streammind_events"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = {workspace = true}
+chrono = {workspace = true}
+tokio = {workspace = true}
+streammind_db = {path = "../streammind_db"}

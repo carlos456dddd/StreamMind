@@ -1,18 +1,38 @@
 #[derive(serde::Deserialize, Clone, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum WhisperModel {
-    Tiny(String),
+    Tiny,
     Base,
     Small,
     Medium,
     Large,
 }
 
+impl WhisperModel {
+    /// Como aparece en el nombre del archivo del modelo.
+    pub fn file_name(&self) -> &'static str {
+        match self {
+            Self::Tiny => "tiny",
+            Self::Base => "base",
+            Self::Small => "small-q5_1",
+            Self::Medium => "medium",
+            Self::Large => "large-v3-turbo",
+        }
+    }
+}
+
 #[derive(serde::Deserialize, Clone, Debug)]
 pub struct SttConfig {
     pub enabled: bool,
     pub whisper_model: WhisperModel,
+    pub whisper_binary: String,
+    pub whisper_models_dir: String,
     pub language: String,
+    /// Una frase con las palabras que más dices, para que las escriba bien
+    #[serde(default)]
+    pub hint: String,
+    /// Seguir escuchando mientras habla un bot. Solo con auriculares
+    pub listen_while_speaking: bool,
     pub silence_threshold_ms: u16,
     pub min_speech_ms: u16,
     pub vad_enabled: bool,

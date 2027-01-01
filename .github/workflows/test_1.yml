@@ -43,6 +43,10 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
+      # El micrófono y el altavoz usan ALSA en Linux
+      - name: Install audio headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
       - name: Check Rust version
         run: rustc --version && cargo --version
 

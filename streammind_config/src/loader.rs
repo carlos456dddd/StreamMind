@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Error;
+use anyhow::{Context, Error};
 
 use crate::models::{
     bots::{BotConfig, Comprobations},
@@ -36,15 +36,17 @@ pub fn load_all_bot_configs(dir: &Path) -> Result<Vec<BotConfig>, anyhow::Error>
     Ok(_cama_all_situation)
 }
 
+/// Lee `config/default.toml` sin comprobar las variables de entorno.
+pub fn read_app_config() -> Result<AppConfig, Error> {
+    let path = env::current_dir()?.join("config").join("default.toml");
+    let content = std::fs::read_to_string(&path)
+        .with_context(|| format!("no se pudo leer {}", path.display()))?;
+    toml::from_str(&content).with_context(|| format!("error en {}", path.display()))
+}
+
 pub fn load_app_config() -> Result<AppConfig, Vec<(ErrorPath, Vec<Error>)>> {
     //Tenemos que leer el toml, y sacar la info para esa webada
-    let _direct = env::current_dir().unwrap();
-    let _sum_direct = _direct.join("config").join("default.toml");
-    
-    let binding = std::fs::read_to_string(&_sum_direct).unwrap();
-    let news = binding.as_str();
-
-    let tom: AppConfig = toml::from_str(news).unwrap();
+    let tom = read_app_config().unwrap();
     let gh = tom.validate();
 
     match gh {

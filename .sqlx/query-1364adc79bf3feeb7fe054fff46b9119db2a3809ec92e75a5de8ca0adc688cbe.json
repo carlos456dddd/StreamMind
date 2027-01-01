@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO interactions\n        (id, \n        session_id,\n        sender_type, \n        sender_id, \n        sender_name, \n        content, \n        response_bot_id, \n        response_content, \n        filter_decision, \n        filter_reason)\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "1364adc79bf3feeb7fe054fff46b9119db2a3809ec92e75a5de8ca0adc688cbe"
+}
