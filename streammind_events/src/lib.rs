@@ -69,6 +69,8 @@ pub struct BotStatus {
     pub messages_accepted: u64,
     pub messages_rejected: u64,
     pub responses_generated: u64,
+    /// Por qué falló la última respuesta; se borra cuando una sale bien
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

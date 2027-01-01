@@ -1,5 +1,6 @@
 use anthropic::{
-    Client,
+    CallError, Client,
+    error::RequestError,
     types::messages::{EffortLevel, MessageCreateParams, MessageParam, OutputConfig, StopReason},
 };
 use anyhow::{Context, anyhow, bail};
@@ -74,13 +75,23 @@ impl Claude {
         let message = match self.client.messages().create(params).await {
             Ok(message) => message,
             Err(e) => {
-                // Un error de la API no se cobra; en los demás casos no se sabe
-                if matches!(e, anthropic::CallError::Api(_)) {
+                let no_key = matches!(
+                    e,
+                    CallError::Request(
+                        RequestError::MissingCredentials { .. } | RequestError::Credentials(_)
+                    )
+                );
+                // Ni un error de la API ni una petición sin enviar se cobran; en los
+                // demás casos no se sabe
+                if no_key || matches!(e, CallError::Api(_)) {
                     self.budget.settle(reserved, 0.0);
                 }
-                return Err(LlmError::Failed(
-                    anyhow!(e).context("falló la petición a Claude"),
-                ));
+                let what = if no_key {
+                    "falta ANTHROPIC_API_KEY en el archivo .env"
+                } else {
+                    "falló la petición a Claude"
+                };
+                return Err(LlmError::Failed(anyhow!(e).context(what)));
             }
         };
         let usage = &message.usage;

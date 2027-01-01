@@ -254,6 +254,8 @@ async fn un_fallo_al_responder_no_tumba_al_bot_ni_retiene_el_turno() {
     for content in ["panic", "colgado", "normal"] {
         m.broadcast_event(chat(content)).await.unwrap();
         sleep(Duration::from_secs(20)).await;
+        let failed = m.get_all_statuses().await[0].last_error.is_some();
+        assert_eq!(failed, content != "normal", "{content}");
     }
 
     let s = &m.get_all_statuses().await[0];

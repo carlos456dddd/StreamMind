@@ -50,6 +50,7 @@ pub struct BotActor {
     job: Option<Job>,
     counters: Counters,
     context: Context,
+    last_error: Option<String>,
 }
 
 impl BotActor {
@@ -71,6 +72,7 @@ impl BotActor {
             config,
             job: None,
             counters: Counters::default(),
+            last_error: None,
         }
     }
 
@@ -159,6 +161,7 @@ impl BotActor {
     async fn advance(&mut self, step: JobStep) {
         match (step, self.job.take()) {
             (JobStep::Thought(Ok(reply)), _) => {
+                self.last_error = None;
                 self.job = Some(Job::Speaking {
                     until: Instant::now() + self.config.speaking_time,
                     reply,
@@ -166,6 +169,7 @@ impl BotActor {
             }
             (JobStep::Thought(Err(e)), _) => {
                 warn!(bot = %self.bot.name, "no se pudo generar la respuesta: {e:#}");
+                self.last_error = Some(e.to_string());
                 self.turns.release_turn(&self.bot.id);
             }
             (JobStep::Spoke, Some(Job::Speaking { reply, .. })) => {
@@ -202,6 +206,7 @@ impl BotActor {
             messages_accepted: self.counters.accepted,
             messages_rejected: self.counters.rejected,
             responses_generated: self.counters.responses,
+            last_error: self.last_error.clone(),
         }
     }
 }

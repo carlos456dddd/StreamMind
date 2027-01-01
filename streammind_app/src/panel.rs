@@ -217,6 +217,9 @@ impl Panel {
                         "Mensajes: {} recibidos, {} ignorados",
                         s.messages_received, s.messages_rejected
                     ));
+                    if let Some(error) = &s.last_error {
+                        ui.colored_label(RED, format!("No pudo responder.\n{error}"));
+                    }
                 });
                 ui.add_space(4.0);
             }

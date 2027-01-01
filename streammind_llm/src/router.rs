@@ -101,7 +101,7 @@ impl Inner {
             Provider::Local => self.local.is_some(),
         });
 
-        let mut last_error = anyhow!("no hay ningún modelo disponible");
+        let mut errors = Vec::new();
         for (i, provider) in order.iter().enumerate() {
             let attempt = self.generate(*provider, &request, &prompt);
             // El último no lleva límite propio: ya lo pone el bot con response_timeout
@@ -119,14 +119,14 @@ impl Inner {
                     let name = if *provider == Provider::Claude {
                         "Claude"
                     } else {
-                        "el modelo local"
+                        "El modelo local"
                     };
                     warn!(bot = %request.bot.name, "{name} no respondió: {e}");
-                    last_error = e.into();
+                    errors.push(format!("{name}: {}", e.summary()));
                 }
             }
         }
-        Err(last_error)
+        Err(anyhow!(errors.join("\n")))
     }
 
     async fn generate(

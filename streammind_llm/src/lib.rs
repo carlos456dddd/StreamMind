@@ -16,3 +16,13 @@ pub enum LlmError {
     #[error("{0:#}")]
     Failed(#[from] anyhow::Error),
 }
+
+impl LlmError {
+    /// El motivo en una línea, para el panel. El detalle completo va al registro.
+    fn summary(&self) -> String {
+        match self {
+            Self::Failed(e) => e.to_string(),
+            other => other.to_string(),
+        }
+    }
+}
