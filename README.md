@@ -581,7 +581,7 @@ powershell -ExecutionPolicy Bypass -File scripts\instalar-voz.ps1
 - **Te escuchan:** al abrir la aplicación el micrófono predeterminado queda encendido. El botón de abajo a la izquierda lo apaga. Di el nombre de un bot para que conteste ese.
 - **Responden hablando:** por el altavoz predeterminado y de uno en uno. Mientras un bot habla, el micrófono no escucha. Si usas auriculares, `listen_while_speaking = true` lo cambia.
 - **Privacidad:** el audio se procesa en tu PC y no se guarda. Lo que dices, ya en texto, sí llega a Claude cuando le toca responder.
-- **Voces:** `voice_id` en el archivo de cada bot. `es_ES-sharvard-medium#1` es una mujer y `#0` un hombre. Hay más en [piper-voices](https://huggingface.co/rhasspy/piper-voices); deja el `.onnx` y el `.onnx.json` en `voz/voces`.
+- **Voces:** `voice_id` en el archivo de cada bot. `es_ES-sharvard-medium#1` es una mujer y `#0` un hombre. Hay más en [piper-voices, versión v1.0.0](https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0) (las más nuevas no funcionan con este Piper); deja el `.onnx` y el `.onnx.json` en `voz/voces`.
 - **Licencia de la voz:** `sharvard` es CC BY 3.0, así que hay que citarla, por ejemplo en la descripción del stream: [Sharvard Corpus, Universidad de Edimburgo](https://datashare.ed.ac.uk/handle/10283/574).
 
 Sin esos programas, o con `enabled = false` en `[tts]` y `[stt]`, los bots siguen por escrito. En Linux hace falta `libasound2-dev` para compilar.
