@@ -118,7 +118,7 @@ impl Inner {
 
         let mut errors = Vec::new();
         for (i, provider) in order.iter().enumerate() {
-            let attempt = self.generate(*provider, &request, &prompt);
+            let attempt = self.fresh_reply(*provider, &request, &prompt);
             // El último no lleva límite propio: ya lo pone el bot con response_timeout
             let result = if i + 1 < order.len() {
                 timeout(self.first_attempt, attempt)
@@ -128,14 +128,7 @@ impl Inner {
                 attempt.await
             };
             match result {
-                Ok(mut reply) => {
-                    let (streamer, bots) = (&self.streamer_name, &self.bots);
-                    reply.text = prompt::clean_reply(&reply.text, &request, streamer, bots);
-                    if !reply.text.is_empty() {
-                        return Ok(reply);
-                    }
-                    errors.push("El modelo solo escribió un nombre".to_string());
-                }
+                Ok(reply) => return Ok(reply),
                 Err(e @ LlmError::Refused(_)) => return Err(e.into()),
                 Err(e) => {
                     let name = if *provider == Provider::Claude {
@@ -149,6 +142,33 @@ impl Inner {
             }
         }
         Err(anyhow!(errors.join("\n")))
+    }
+
+    /// Limpia la respuesta y, si repite otra reciente, pide una distinta. Si insiste, la
+    /// deja vacía: mejor callarse que repetir.
+    async fn fresh_reply(
+        &self,
+        provider: Provider,
+        request: &ReplyRequest,
+        prompt: &Prompt,
+    ) -> Result<Reply, LlmError> {
+        let clean = |mut reply: Reply| {
+            reply.text = prompt::clean_reply(&reply.text, request, &self.streamer_name, &self.bots);
+            reply
+        };
+        let reply = clean(self.generate(provider, request, prompt).await?);
+        let Some(old) = prompt::repeated(&reply.text, request) else {
+            return Ok(reply);
+        };
+        let mut prompt = prompt.clone();
+        prompt.user.push_str(&format!(
+            "\n\nEsto ya se dijo y no puedes repetirlo: «{old}». Di algo distinto."
+        ));
+        let mut reply = clean(self.generate(provider, request, &prompt).await?);
+        if prompt::repeated(&reply.text, request).is_some() {
+            reply.text.clear();
+        }
+        Ok(reply)
     }
 
     async fn generate(

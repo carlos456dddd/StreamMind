@@ -52,9 +52,10 @@ impl Voice {
             let names: Vec<String> = bots.iter().map(|b| b.name.clone()).collect();
             // Con una frase parecida a lo que se dirá, Whisper escribe bien esas palabras
             let hint = format!(
-                "Charla en directo con {}. Tema: {}.",
+                "Charla en directo con {}. Tema: {}. {}",
                 names.join(" y "),
-                config.stream.game_or_topic
+                config.stream.game_or_topic,
+                config.stt.hint
             );
             let whisper = Whisper::new(
                 Path::new(&config.stt.whisper_binary),

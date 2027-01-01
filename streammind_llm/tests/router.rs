@@ -407,3 +407,38 @@ fn quita_los_nombres_que_el_modelo_copia_de_la_conversacion() {
     assert!(system.contains(&format!("Tú eres {}.", r.bot.name)));
     assert!(system.contains(&format!("Los otros bots del stream son: {other}.")));
 }
+
+#[tokio::test]
+async fn no_repite_lo_que_ya_dijo_un_bot() {
+    let old = "Parece que quieres decir escribir en PowerShell, ¿me lo explicas?";
+    let body = json!({"message": {"role": "assistant", "content": old}, "done": true});
+    let (local, seen) = fake_ollama("200 OK", body).await;
+    let mut r = request(voice("sí, escríbelo"), false);
+    r.history.push(StreamEvent::BotMessage {
+        bot_id: "otro".into(),
+        bot_name: "Pedro".into(),
+        content: old.into(),
+        model: "m".into(),
+        reply_to: None,
+    });
+    // Insiste en repetirse: se pide otra vez y, si sigue igual, se calla
+    let reply = router(None, Some(local)).respond(r.clone()).await.unwrap();
+    assert_eq!(reply.text, "");
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(
+        seen[1]["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("no puedes repetirlo")
+    );
+
+    assert!(prompt::repeated("Hola, ¿qué tal?", &r).is_none());
+    assert!(
+        prompt::repeated(
+            "Abre la carpeta con Invoke-Item y la ruta entre comillas",
+            &r
+        )
+        .is_none()
+    );
+}

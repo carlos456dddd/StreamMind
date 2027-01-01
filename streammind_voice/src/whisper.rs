@@ -59,6 +59,7 @@ impl Whisper {
             .arg(&wav.0)
             .args(["--language", &self.language])
             .args(["--threads", &threads.to_string()])
+            .args(["--audio-ctx", &audio_context(samples.len()).to_string()])
             .args(["--prompt", &self.hint])
             .args(["--no-timestamps", "--no-prints", "--suppress-nst"])
             .output();
@@ -77,6 +78,13 @@ impl Whisper {
         let text = clean(&String::from_utf8_lossy(&output.stdout));
         Ok(text.filter(|t| !self.hint.contains(t.trim_end_matches('.')) || t.len() < 25))
     }
+}
+
+/// Cuánto sonido mira Whisper. Siempre procesa 30 segundos, 1500 unidades, aunque la frase
+/// dure tres: con lo justo y un margen tarda menos de la mitad y entiende igual.
+fn audio_context(samples: usize) -> usize {
+    let needed = samples.div_ceil(RATE / 50) + 256;
+    needed.next_multiple_of(64).clamp(512, 1500)
 }
 
 fn write_wav(path: &Path, samples: &[f32]) -> Result<(), anyhow::Error> {
@@ -116,6 +124,16 @@ fn clean(output: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_contexto_cubre_toda_la_frase() {
+        assert_eq!(audio_context(RATE), 512);
+        for seconds in 1..=25 {
+            let context = audio_context(seconds * RATE);
+            assert!(context >= (seconds * 50).min(1500), "{seconds}: {context}");
+        }
+        assert_eq!(audio_context(30 * RATE), 1500);
+    }
 
     #[test]
     fn limpia_lo_que_no_se_dijo() {

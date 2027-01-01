@@ -20,6 +20,7 @@ pub struct ReplyRequest {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reply {
+    /// Vacío si el bot prefiere callarse
     pub text: String,
     pub model: String,
 }

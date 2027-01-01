@@ -576,7 +576,7 @@ Los bots avisan cuando se ha gastado el 80% del presupuesto de Claude, cuando se
 
 ### Voz
 
-En Windows, descarga Whisper, Piper, una voz y un modelo (unos 250 MB) en la carpeta `voz/` con:
+En Windows, descarga Whisper, Piper, una voz y un modelo (unos 290 MB) en la carpeta `voz/` con:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\instalar-voz.ps1

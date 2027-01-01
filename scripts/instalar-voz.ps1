@@ -1,13 +1,13 @@
 ﻿# Descarga en la carpeta voz/ lo que los bots necesitan para escuchar y hablar.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\instalar-voz.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts\instalar-voz.ps1 -Modelo small
+#   powershell -ExecutionPolicy Bypass -File scripts\instalar-voz.ps1 -Modelo base
 #
 # Solo descarga lo que falte. Para quitarlo todo, borra la carpeta voz.
 
 param(
     [ValidateSet("tiny", "base", "small", "medium", "large")]
-    [string]$Modelo = "base"
+    [string]$Modelo = "small"
 )
 
 $ErrorActionPreference = "Stop"
@@ -73,12 +73,16 @@ Get-Archivo "$Origen/$Voz1.onnx.json" (Join-Path $Voces "$Voz1.onnx.json") `
 Get-Archivo "$Origen/$Voz1.onnx" (Join-Path $Voces "$Voz1.onnx") `
     "40febfb1679c69a4505ff311dc136e121e3419a13a290ef264fdf43ddedd0fb1"
 
-$Nombre = if ($Modelo -eq "large") { "large-v3-turbo" } else { $Modelo }
+$Nombre = switch ($Modelo) {
+    "large" { "large-v3-turbo" }
+    "small" { "small-q5_1" }
+    default { $Modelo }
+}
 Get-Archivo "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$Nombre.bin" `
     (Join-Path $Whisper "ggml-$Nombre.bin")
 
 Write-Host ""
 Write-Host "Listo. Ya puedes abrir la aplicacion."
-if ($Modelo -ne "base") {
+if ($Modelo -ne "small") {
     Write-Host "Pon whisper_model = `"$Modelo`" en streammind_config\config\default.toml"
 }

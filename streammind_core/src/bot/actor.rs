@@ -15,7 +15,7 @@ use crate::{
     bot::{
         context::Context,
         responder::{Reply, ReplyRequest, Responder},
-        speaker::Speaker,
+        speaker::{Speaker, spoken},
     },
     manager::turn_controller::TurnController,
     memory::MemoryStore,
@@ -191,7 +191,7 @@ impl BotActor {
         match &self.speaker {
             Some(speaker) => {
                 let limit = self.config.speech_timeout;
-                let speaking = speaker.speak(reply.text.clone(), self.bot.voice_id.clone());
+                let speaking = speaker.speak(spoken(&reply.text), self.bot.voice_id.clone());
                 speech.spawn(async move {
                     timeout(limit, speaking)
                         .await
@@ -243,6 +243,14 @@ impl BotActor {
 
     async fn advance(&mut self, step: JobStep) {
         match (step, self.job.take()) {
+            (JobStep::Thought(Ok(reply)), _) if reply.text.is_empty() => {
+                debug!(bot = %self.bot.name, "no tenía nada nuevo que decir");
+                self.last_error = None;
+                if let Some((event, _)) = self.answering.take() {
+                    self.maybe_remember(&event);
+                }
+                self.turns.release_turn(&self.bot.id);
+            }
             (JobStep::Thought(Ok(reply)), _) => {
                 self.last_error = None;
                 self.speak(reply);

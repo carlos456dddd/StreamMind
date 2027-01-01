@@ -14,7 +14,7 @@ impl WhisperModel {
         match self {
             Self::Tiny => "tiny",
             Self::Base => "base",
-            Self::Small => "small",
+            Self::Small => "small-q5_1",
             Self::Medium => "medium",
             Self::Large => "large-v3-turbo",
         }
@@ -28,6 +28,9 @@ pub struct SttConfig {
     pub whisper_binary: String,
     pub whisper_models_dir: String,
     pub language: String,
+    /// Una frase con las palabras que más dices, para que las escriba bien
+    #[serde(default)]
+    pub hint: String,
     /// Seguir escuchando mientras habla un bot. Solo con auriculares
     pub listen_while_speaking: bool,
     pub silence_threshold_ms: u16,

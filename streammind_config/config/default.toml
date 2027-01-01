@@ -61,7 +61,9 @@ audio_queue_timeout_ms = 30000
 
 [stt]
 enabled              = true
-whisper_model        = "base"           # tiny, base, small, medium o large: más grande entiende mejor y carga más
+whisper_model        = "small"          # tiny, base, small, medium o large: más grande entiende mejor y carga más
+# Frase de ejemplo con las palabras que más dices, para que las escriba bien
+hint                 = "Hazme un script en PowerShell para abrir una carpeta, revisa el código y mira cuánto usa el procesador."
 whisper_binary       = "../voz/whisper/whisper-cli"
 whisper_models_dir   = "../voz/whisper"
 listen_while_speaking = false           # true solo con auriculares, o los bots se oirán a sí mismos
