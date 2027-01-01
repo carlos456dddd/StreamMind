@@ -140,6 +140,8 @@ impl Ollama {
                 {"role": "user", "content": prompt.user},
             ],
             "stream": false,
+            // Qwen 3.5 y otros piensan antes de contestar: aquí tardarían demasiado
+            "think": false,
             "keep_alive": self.options.keep_alive,
             "options": {
                 "temperature": self.options.temperature,
