@@ -19,13 +19,24 @@ pub struct OllamaOptions {
 #[derive(Clone)]
 pub struct Ollama {
     http: reqwest::Client,
-    url: String,
+    /// Modelo para todos los bots; sin él, cada bot usa el suyo
+    model: Option<String>,
     options: OllamaOptions,
 }
 
 #[derive(Deserialize)]
 struct ChatResponse {
     message: ChatMessage,
+}
+
+#[derive(Deserialize)]
+struct ModelList {
+    models: Vec<ModelEntry>,
+}
+
+#[derive(Deserialize)]
+struct ModelEntry {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -41,8 +52,52 @@ impl Ollama {
             // Ollama está en este equipo o en la red local
             .no_proxy()
             .build()?;
-        let url = format!("{}/api/chat", options.host.trim_end_matches('/'));
-        Ok(Self { http, url, options })
+        Ok(Self {
+            http,
+            model: None,
+            options,
+        })
+    }
+
+    /// Usa este modelo para todos los bots.
+    pub fn with_model(mut self, model: &str) -> Self {
+        self.model = Some(model.to_string());
+        self
+    }
+
+    pub fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.options.host.trim_end_matches('/'))
+    }
+
+    fn unreachable(&self) -> String {
+        format!(
+            "no se pudo hablar con Ollama en {}; ¿está abierto?",
+            self.options.host
+        )
+    }
+
+    /// Modelos descargados.
+    pub async fn models(&self) -> Result<Vec<String>, anyhow::Error> {
+        let response = self
+            .http
+            .get(self.url("/api/tags"))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .with_context(|| self.unreachable())?;
+        let status = response.status();
+        if !status.is_success() {
+            bail!("Ollama respondió {status}");
+        }
+        let list: ModelList = response
+            .json()
+            .await
+            .context("lo que contestó en esa dirección no es Ollama")?;
+        Ok(list.models.into_iter().map(|m| m.name).collect())
     }
 
     pub async fn generate(
@@ -67,16 +122,11 @@ impl Ollama {
         });
         let response = self
             .http
-            .post(&self.url)
+            .post(self.url("/api/chat"))
             .json(&body)
             .send()
             .await
-            .with_context(|| {
-                format!(
-                    "no se pudo hablar con Ollama en {}; ¿está abierto?",
-                    self.options.host
-                )
-            })?;
+            .with_context(|| self.unreachable())?;
 
         let status = response.status();
         if !status.is_success() {

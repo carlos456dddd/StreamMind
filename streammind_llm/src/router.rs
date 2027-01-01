@@ -146,11 +146,11 @@ impl Inner {
                 model: claude.model().to_string(),
             }),
             (Provider::Local, _, Some(local)) => {
-                let model = &request.bot.model_name;
+                let model = local.model().unwrap_or(&request.bot.model_name);
                 let context = request.bot.max_ctx_tokens.unwrap_or(4096).max(512) as usize;
                 Ok(Reply {
                     text: local.generate(model, context, prompt).await?,
-                    model: model.clone(),
+                    model: model.to_string(),
                 })
             }
             _ => Err(LlmError::Failed(anyhow!("modelo no disponible"))),

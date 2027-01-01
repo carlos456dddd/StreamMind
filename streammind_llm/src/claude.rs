@@ -52,6 +52,20 @@ impl Claude {
         &self.model
     }
 
+    /// Comprueba la clave y que dé acceso al modelo, sin gastar.
+    pub async fn check(&self) -> Result<(), anyhow::Error> {
+        match self.client.models().retrieve(self.model.as_str()).await {
+            Ok(_) => Ok(()),
+            Err(CallError::Api(e)) => match e.status().as_u16() {
+                401 => bail!("la clave no es válida"),
+                403 => bail!("la clave no tiene permiso para usar Claude"),
+                404 => bail!("la clave no da acceso a {}", self.model),
+                _ => Err(anyhow!(e).context("Claude respondió con un error")),
+            },
+            Err(e) => Err(anyhow!(e).context("no se pudo hablar con Claude")),
+        }
+    }
+
     fn cost(&self, input_tokens: f64, output_tokens: f64) -> f64 {
         (input_tokens * self.price.0 + output_tokens * self.price.1) / 1_000_000.0
     }
@@ -87,7 +101,7 @@ impl Claude {
                     self.budget.settle(reserved, 0.0);
                 }
                 let what = if no_key {
-                    "falta ANTHROPIC_API_KEY en el archivo .env"
+                    "falta la clave de Claude; ponla en Conexiones"
                 } else {
                     "falló la petición a Claude"
                 };

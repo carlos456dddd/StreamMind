@@ -301,7 +301,7 @@ async fn sin_clave_no_hay_gasto_y_el_error_explica_los_dos_fallos() {
     let r = router(Some(claude), Some(ollama("http://127.0.0.1:9")));
     let error = r.respond(request(voice("hola"), false)).await.unwrap_err();
     let error = error.to_string();
-    assert!(error.contains("falta ANTHROPIC_API_KEY"), "{error}");
+    assert!(error.contains("falta la clave de Claude"), "{error}");
     assert!(error.contains("no se pudo hablar con Ollama"), "{error}");
     assert_eq!(budget.spent(), 0.0);
 }
@@ -341,4 +341,13 @@ fn solo_el_streamer_puede_preguntar_por_los_recursos() {
     let system = |event| prompt::build(&request(event, true), "Carlos", Some(&usage)).system;
     assert!(system(voice("¿cómo vamos de gasto?")).contains("42%"));
     assert!(!system(chat("¿cómo vamos de gasto?")).contains("Recursos"));
+}
+
+#[tokio::test]
+async fn el_modelo_elegido_sustituye_al_de_cada_bot() {
+    let (local, seen) = fake_ollama("200 OK", ok_body()).await;
+    let r = router(None, Some(local.with_model("otro:1b")));
+    let reply = r.respond(request(chat("hola"), false)).await.unwrap();
+    assert_eq!(reply.model, "otro:1b");
+    assert_eq!(seen.lock().unwrap()[0]["model"], "otro:1b");
 }

@@ -559,12 +559,16 @@ Hace falta Rust 1.94.1 o posterior (`rustup update`). Desde la raíz del reposit
 | Comando | Qué necesita |
 |---|---|
 | `cargo run -p streammind_app -- --demo` | Nada. Los bots contestan con textos de prueba |
-| `cargo run -p streammind_app -- --sin-mysql` | Claude, Ollama o los dos. No guarda nada |
-| `cargo run -p streammind_app` | Lo anterior y MySQL |
+| `cargo run -p streammind_app` | Claude, Ollama o los dos. MySQL es opcional |
+| `cargo run -p streammind_app -- --sin-mysql` | Lo mismo, sin guardar nada aunque MySQL esté configurado |
 
-- **Claude:** crea una clave en la [consola de Claude](https://platform.claude.com/) y ponla en un archivo `.env` en la raíz: `ANTHROPIC_API_KEY=...`. Git ignora ese archivo; no subas nunca la clave.
-- **Modelo local:** instala [Ollama](https://ollama.com) y descarga el modelo con `ollama pull llama3.2:3b`.
-- **Con MySQL:** basta con tener el servidor encendido: la aplicación crea la base de datos y las tablas la primera vez. Hacen falta estas variables, que también pueden ir en `.env`: `DATABASE_URL` (como `mysql://usuario:clave@localhost:3306/streammind`), `HOST_OLLAMA` (normalmente `http://localhost:11434`), `API_KEY`, `LIVE_CHAT_ID` y `CHANNEL_ID`. Las tres últimas son de YouTube y todavía no se usan, así que sirve cualquier texto.
+Todo se conecta desde la sección **Conexiones** de la ventana, con un botón para probar cada cosa. Los modelos se aplican al guardar; los cambios de MySQL, al volver a abrir la aplicación.
+
+- **Claude:** crea una clave en la [consola de Claude](https://platform.claude.com/settings/keys) y pégala ahí. También se eligen el modelo, el tope de gasto y qué mensajes contesta.
+- **Modelo local:** instala [Ollama](https://ollama.com/download) y descarga el modelo con `ollama pull llama3.2:3b`.
+- **MySQL:** basta con tener el servidor encendido: la aplicación crea la base de datos y las tablas la primera vez.
+
+Lo que guardas queda en el archivo `.env` de la raíz, que Git ignora; no lo compartas, porque lleva tus claves. El chat de YouTube todavía no está conectado.
 
 Con MySQL los bots recuerdan de un stream a otro. Cada bot guarda los mensajes que contesta y, según su `retention`, lo que dice el streamer. Al responder recibe entre 2 y 6 recuerdos: los que más palabras comparten con el mensaje, con preferencia por quien habla y por lo más reciente. Los elige el programa, sin usar ningún modelo.
 

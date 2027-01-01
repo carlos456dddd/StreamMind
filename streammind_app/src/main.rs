@@ -1,25 +1,31 @@
 //! Aplicación de escritorio de StreamMind.
 //!
-//! - Sin opciones usa MySQL y los modelos de lenguaje.
+//! - Sin opciones usa lo que esté configurado en «Conexiones».
 //! - `--sin-mysql` usa los modelos, pero no guarda nada.
 //! - `--demo` contesta con textos de prueba: no necesita MySQL, claves ni modelos.
 
+mod connections;
+mod hub;
 mod monitor;
 mod panel;
+mod settings;
 mod voice;
 
 use std::{env, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, anyhow};
+use connections::Connections;
 use eframe::egui;
+use hub::Hub;
 use monitor::spawn_monitor;
 use panel::{Panel, spawn_status_updates};
+use settings::Settings;
 use streammind_config::{
-    loader::{load_all_bot_configs, load_app_config, read_app_config},
+    loader::{load_all_bot_configs, read_app_config},
     models::{
-        bots::Comprobations,
+        bots::{BotConfig, Comprobations},
         config::AppConfig,
-        model_con::{ai::ClaudeWork, log::Level, monitor::Theme},
+        model_con::{log::Level, monitor::Theme},
     },
     sync::{new_bot_from_config, sync_bots_to_db},
 };
@@ -34,13 +40,7 @@ use streammind_db::{
     pool::{create_pool, prepare_database},
 };
 use streammind_events::StreamEvent;
-use streammind_llm::{
-    budget::Budget,
-    claude::Claude,
-    ollama::{Ollama, OllamaOptions},
-    router::{Router, Work},
-    usage::Usage,
-};
+use streammind_llm::usage::Usage;
 use tokio::sync::watch;
 use voice::Voice;
 
@@ -50,38 +50,28 @@ struct Database {
     memory: Arc<MemoryStore>,
 }
 
-struct Setup {
-    config: AppConfig,
-    bots: Vec<Bot>,
-    responder: Arc<dyn Responder>,
-    /// Solo si Claude está activo
-    budget: Option<Budget>,
-    usage: watch::Sender<Usage>,
-    db: Option<Database>,
-    demo: bool,
-}
-
 fn main() -> Result<(), anyhow::Error> {
     // Permite lanzar la aplicación desde la raíz del repositorio
     if !Path::new("config/default.toml").exists() && Path::new("streammind_config/config").exists()
     {
         env::set_current_dir("streammind_config")?;
     }
-    // El archivo .env es opcional
-    dotenvy::dotenv().ok();
+    // El archivo .env es opcional. Manda sobre las variables del sistema: es lo que se
+    // guarda desde la aplicación
+    let env_file = settings::env_file();
+    if env_file.exists() {
+        dotenvy::from_path_override(&env_file)
+            .with_context(|| format!("no se pudo leer {}", env_file.display()))?;
+    }
 
     let has_flag = |flag: &str| env::args().any(|a| a == flag);
     let runtime = tokio::runtime::Runtime::new()?;
-    let setup = if has_flag("--demo") {
-        setup_without_db(true)?
-    } else if has_flag("--sin-mysql") {
-        setup_without_db(false)?
-    } else {
-        runtime
-            .block_on(full_setup())
-            .context("no se pudo iniciar; para probar sin MySQL usa --sin-mysql o --demo")?
-    };
-    let config = setup.config;
+    let config = read_app_config()?;
+    config
+        .ai
+        .validate()
+        .map_err(|e| anyhow!("configuración inválida en [ai]: {e:?}"))?;
+    let bot_configs = load_all_bot_configs(Path::new(&config.bot_manager.bots_config_dir))?;
 
     tracing_subscriber::fmt()
         .with_max_level(match config.log.level {
@@ -95,6 +85,34 @@ fn main() -> Result<(), anyhow::Error> {
 
     // El motor lanza tareas de Tokio, así que necesita estar dentro del runtime
     let _guard = runtime.enter();
+    let demo = has_flag("--demo");
+    let settings = Settings::load(&config);
+    let usage = watch::Sender::<Usage>::default();
+    let placeholder = demo.then(|| {
+        let delay = Duration::from_millis(1200);
+        Arc::new(PlaceholderResponder { delay }) as Arc<dyn Responder>
+    });
+    let hub = Arc::new(Hub::new(config.clone(), usage.subscribe(), placeholder));
+    let mut problems = Vec::new();
+    if !demo && let Err(e) = hub.apply(&settings) {
+        problems.push(format!("No se pudieron conectar los modelos: {e:#}"));
+    }
+
+    // Sin base de datos la aplicación funciona igual, pero no recuerda nada
+    let mut db = None;
+    let mut bots: Vec<Bot> = bot_configs.iter().map(new_bot_from_config).collect();
+    if settings.mysql.enabled && !demo && !has_flag("--sin-mysql") {
+        match runtime.block_on(open_database(&config, &bot_configs)) {
+            Ok((database, saved)) => (db, bots) = (Some(database), saved),
+            Err(e) => problems.push(format!(
+                "MySQL no está conectado y no se guarda nada: {e:#}. Revísalo en Conexiones"
+            )),
+        }
+    }
+    let mut bot_models: Vec<String> = bots.iter().map(|b| b.model_name.clone()).collect();
+    bot_models.sort();
+    bot_models.dedup();
+
     let limits = &config.bot_manager;
     let engine = EngineConfig {
         max_bots: limits.max_bots.into(),
@@ -105,16 +123,16 @@ fn main() -> Result<(), anyhow::Error> {
         speaking_time: Duration::from_millis(1200),
         speech_timeout: Duration::from_millis(config.tts.audio_queue_timeout_ms.into()),
     };
-    let mut voice = Voice::new(&config, &setup.bots);
-    let mut manager = BotManager::new(engine, setup.responder);
+    let mut voice = Voice::new(&config, &bots);
+    let mut manager = BotManager::new(engine, hub.clone());
     if let Some(speaker) = voice.speaker.take() {
         manager = manager.with_speaker(speaker);
     }
-    if let Some(db) = &setup.db {
+    if let Some(db) = &db {
         manager = manager.with_memory(db.memory.clone());
     }
     let manager = Arc::new(manager);
-    for bot in setup.bots {
+    for bot in bots {
         manager.spawn_bot(bot)?;
     }
 
@@ -134,37 +152,32 @@ fn main() -> Result<(), anyhow::Error> {
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()
     };
-    let (app_manager, db, budget, usage, alerts, demo) = (
-        manager.clone(),
-        setup.db.clone(),
-        setup.budget,
-        setup.usage,
-        config.ai.usage_alerts,
-        setup.demo,
-    );
+    problems.append(&mut voice.problems);
+    let connections = Connections::new(hub.clone(), settings, env_file, bot_models);
+    let (app_manager, app_db, alerts) = (manager.clone(), db.clone(), config.ai.usage_alerts);
     let mic = voice.listen(&config, &manager);
     let result = eframe::run_native(
         "StreamMind",
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_theme(theme);
-            let storage = match (demo, db.is_some()) {
-                (true, _) => "Modo demo: respuestas de prueba",
-                (false, false) => "Sin MySQL: no se guarda nada",
-                (false, true) => "Conectado a MySQL",
+            let storage = match app_db {
+                Some(_) => "Conectado a MySQL",
+                None => "Sin MySQL: no se guarda nada",
             };
-            let pool = db.map(|db| (db.pool, db.memory.session_id().to_string()));
+            let pool = app_db.map(|db| (db.pool, db.memory.session_id().to_string()));
             let statuses = spawn_status_updates(app_manager.clone(), pool, cc.egui_ctx.clone());
             let panel = Panel::new(
                 &app_manager,
                 statuses,
                 storage,
-                budget.clone(),
+                hub.clone(),
+                connections,
                 usage.subscribe(),
                 mic,
-                voice.problems,
+                problems,
             );
-            spawn_monitor(app_manager.clone(), budget, usage, alerts);
+            spawn_monitor(app_manager.clone(), hub, usage, alerts);
             // Después de crear el panel, para que también lo muestre
             for (key, value) in [
                 ("título", config.stream.stream_title.clone()),
@@ -182,7 +195,7 @@ fn main() -> Result<(), anyhow::Error> {
 
     // Al cerrar la ventana: guardar lo último y esperar a que terminen los bots
     runtime.block_on(async {
-        if let Some(db) = &setup.db
+        if let Some(db) = &db
             && let Err(e) = manager
                 .save_metrics(&db.pool, Some(db.memory.session_id()))
                 .await
@@ -190,7 +203,7 @@ fn main() -> Result<(), anyhow::Error> {
             tracing::warn!("no se guardaron las últimas métricas: {e:#}");
         }
         manager.shutdown().await;
-        if let Some(db) = setup.db {
+        if let Some(db) = db {
             if let Err(e) = db.memory.finish().await {
                 tracing::warn!("no se cerró bien la sesión: {e:#}");
             }
@@ -200,43 +213,20 @@ fn main() -> Result<(), anyhow::Error> {
     result.map_err(|e| anyhow!("no se pudo abrir la ventana: {e}"))
 }
 
-fn setup_without_db(demo: bool) -> Result<Setup, anyhow::Error> {
-    let config = read_app_config()?;
-    let bots = load_all_bot_configs(Path::new(&config.bot_manager.bots_config_dir))?;
-    let usage = watch::Sender::default();
-    let (responder, budget): (Arc<dyn Responder>, _) = if demo {
-        let delay = Duration::from_millis(1200);
-        (Arc::new(PlaceholderResponder { delay }), None)
-    } else {
-        config
-            .ai
-            .validate()
-            .map_err(|e| anyhow!("configuración inválida en [ai]: {e:?}"))?;
-        models(&config, usage.subscribe())?
-    };
-    Ok(Setup {
-        bots: bots.iter().map(new_bot_from_config).collect(),
-        config,
-        responder,
-        budget,
-        usage,
-        db: None,
-        demo,
-    })
-}
-
-async fn full_setup() -> Result<Setup, anyhow::Error> {
-    let config = load_app_config().map_err(|e| anyhow!("configuración inválida: {e:?}"))?;
-    let usage = watch::Sender::default();
-    let (responder, budget) = models(&config, usage.subscribe())?;
+/// Abre la base de datos y prepara los bots guardados en ella.
+async fn open_database(
+    config: &AppConfig,
+    bot_configs: &Vec<BotConfig>,
+) -> Result<(Database, Vec<Bot>), anyhow::Error> {
+    config
+        .database
+        .validate()
+        .map_err(|e| anyhow!("configuración inválida en [database]: {e:?}"))?;
     if config.database.run_migrations {
-        prepare_database()
-            .await
-            .context("si las tablas ya existen, pon run_migrations = false en default.toml")?;
+        prepare_database().await?;
     }
     let pool = create_pool().await?;
-    let bot_configs = load_all_bot_configs(Path::new(&config.bot_manager.bots_config_dir))?;
-    let mut bots = sync_bots_to_db(&pool, &bot_configs)
+    let mut bots = sync_bots_to_db(&pool, bot_configs)
         .await
         .map_err(|e| anyhow!("no se pudieron sincronizar los bots: {e:?}"))?;
     // La sincronización no actualiza la voz de los bots que ya existían
@@ -246,72 +236,5 @@ async fn full_setup() -> Result<Setup, anyhow::Error> {
         }
     }
     let memory = Arc::new(MemoryStore::open(pool.clone(), &config.stream.stream_title).await?);
-    Ok(Setup {
-        config,
-        bots,
-        responder,
-        budget,
-        usage,
-        db: Some(Database { pool, memory }),
-        demo: false,
-    })
-}
-
-/// Prepara Claude y Ollama según la sección `[ai]`.
-fn models(
-    config: &AppConfig,
-    usage: watch::Receiver<Usage>,
-) -> Result<(Arc<dyn Responder>, Option<Budget>), anyhow::Error> {
-    let ai = &config.ai;
-    let claude = match ai.use_claude.then(anthropic::Client::from_env) {
-        Some(Ok(client)) => {
-            let budget = Budget::new(ai.max_session_usd);
-            Some(Claude::new(client, &ai.claude_model, budget)?)
-        }
-        Some(Err(e)) => {
-            eprintln!(
-                "Claude desactivado: {e}. Define ANTHROPIC_API_KEY en el archivo .env para usarlo."
-            );
-            None
-        }
-        None => None,
-    };
-
-    let local = if ai.use_local {
-        Some(Ollama::new(OllamaOptions {
-            // En default.toml, host es el nombre de una variable de entorno
-            host: env::var(&config.ollama.host)
-                .unwrap_or_else(|_| "http://localhost:11434".to_string()),
-            timeout: Duration::from_secs(config.ollama.request_timeout_secs.into()),
-            max_tokens: config.ollama.max_tokens.into(),
-            temperature: config.ollama.temperature,
-            keep_alive: config.ollama.keep_alive.clone(),
-        })?)
-    } else {
-        None
-    };
-
-    let claude_for = ai
-        .claude_for
-        .iter()
-        .map(|w| match w {
-            ClaudeWork::Streamer => Work::Streamer,
-            ClaudeWork::Mentions => Work::Mentions,
-            ClaudeWork::Chat => Work::Chat,
-            ClaudeWork::Bots => Work::Bots,
-        })
-        .collect();
-    let budget = claude.as_ref().map(|c| c.budget().clone());
-    // Deja tiempo para que el segundo modelo conteste antes de response_timeout_ms
-    let first_attempt =
-        Duration::from_millis(config.bot_manager.response_timeout_ms.into()).mul_f32(0.6);
-    let router = Router::new(
-        claude,
-        local,
-        claude_for,
-        config.stream.streamer_name.clone(),
-        first_attempt,
-        Some(usage),
-    )?;
-    Ok((Arc::new(router), budget))
+    Ok((Database { pool, memory }, bots))
 }

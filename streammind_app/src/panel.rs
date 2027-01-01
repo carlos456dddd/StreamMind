@@ -8,7 +8,7 @@ use chrono::{Local, Utc};
 use eframe::egui::{self, Align, Color32, Layout, RichText};
 use streammind_core::manager::bot_manager::BotManager;
 use streammind_events::{BotState, BotStatus, StreamEvent};
-use streammind_llm::{budget::Budget, usage::Usage};
+use streammind_llm::usage::Usage;
 use streammind_voice::microphone::MicState;
 use tokio::{
     sync::{
@@ -18,16 +18,16 @@ use tokio::{
     time::{Instant, MissedTickBehavior, interval},
 };
 
-use crate::voice::Mic;
+use crate::{connections::Connections, hub::Hub, voice::Mic};
 
 const MAX_LINES: usize = 200;
 const REFRESH: Duration = Duration::from_millis(200);
 const SAVE_METRICS_EVERY: Duration = Duration::from_secs(10);
 
-const GREEN: Color32 = Color32::from_rgb(70, 170, 110);
-const AMBER: Color32 = Color32::from_rgb(214, 150, 40);
+pub const GREEN: Color32 = Color32::from_rgb(70, 170, 110);
+pub const AMBER: Color32 = Color32::from_rgb(214, 150, 40);
 const BLUE: Color32 = Color32::from_rgb(80, 150, 230);
-const RED: Color32 = Color32::from_rgb(210, 80, 80);
+pub const RED: Color32 = Color32::from_rgb(210, 80, 80);
 
 type Statuses = Arc<Mutex<Vec<BotStatus>>>;
 
@@ -80,7 +80,9 @@ pub struct Panel {
     input: String,
     as_streamer: bool,
     storage: &'static str,
-    budget: Option<Budget>,
+    hub: Arc<Hub>,
+    connections: Connections,
+    show_connections: bool,
     usage: watch::Receiver<Usage>,
     mic: Option<Mic>,
     problems: Vec<String>,
@@ -92,7 +94,8 @@ impl Panel {
         manager: &BotManager,
         statuses: Statuses,
         storage: &'static str,
-        budget: Option<Budget>,
+        hub: Arc<Hub>,
+        connections: Connections,
         usage: watch::Receiver<Usage>,
         mic: Option<Mic>,
         problems: Vec<String>,
@@ -105,7 +108,9 @@ impl Panel {
             input: String::new(),
             as_streamer: true,
             storage,
-            budget,
+            show_connections: !hub.is_connected(),
+            hub,
+            connections,
             usage,
             mic,
             problems,
@@ -186,18 +191,25 @@ impl Panel {
         }
     }
 
-    fn header(&self, ui: &mut egui::Ui) {
+    fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading("StreamMind");
+            ui.separator();
+            ui.selectable_value(&mut self.show_connections, false, "Conversación");
+            ui.selectable_value(&mut self.show_connections, true, "Conexiones");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.weak(self.storage);
+                if self.hub.is_demo() {
+                    ui.colored_label(AMBER, "Modo demo: respuestas de prueba");
+                } else {
+                    ui.weak(self.storage);
+                }
                 ui.separator();
                 let usage = *self.usage.borrow();
                 ui.weak(format!(
                     "PC: procesador {}%, memoria {}%",
                     usage.cpu_percent, usage.memory_percent
                 ));
-                if let Some(budget) = &self.budget {
+                if let Some(budget) = self.hub.budget() {
                     ui.separator();
                     let (spent, limit) = (budget.spent(), budget.limit());
                     let color = if spent >= limit * 0.8 { AMBER } else { GREEN };
@@ -353,6 +365,12 @@ impl eframe::App for Panel {
             .default_width(260.0)
             .width_range(220.0..=360.0)
             .show(ctx, |ui| self.bot_list(ui));
-        egui::CentralPanel::default().show(ctx, |ui| self.conversation(ui));
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if self.show_connections {
+                self.connections.show(ui);
+            } else {
+                self.conversation(ui);
+            }
+        });
     }
 }

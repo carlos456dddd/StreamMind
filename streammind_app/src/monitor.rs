@@ -16,11 +16,13 @@ use tokio::{
     time::{MissedTickBehavior, interval},
 };
 
+use crate::hub::Hub;
+
 const EVERY: Duration = Duration::from_secs(3);
 
 pub fn spawn_monitor(
     manager: Arc<BotManager>,
-    budget: Option<Budget>,
+    hub: Arc<Hub>,
     usage: watch::Sender<Usage>,
     alerts_enabled: bool,
 ) {
@@ -41,7 +43,7 @@ pub fn spawn_monitor(
         while !manager.event_sender().is_closed() {
             tick.tick().await;
             system.refresh_specifics(what);
-            let now = measure(&system, budget.as_ref());
+            let now = measure(&system, hub.budget().as_ref());
             usage.send_replace(now);
             if !alerts_enabled {
                 continue;

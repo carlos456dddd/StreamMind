@@ -1,6 +1,9 @@
 //! Escucha el micrófono y entrega lo que se dijo, ya en texto.
 
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use anyhow::anyhow;
 use rodio::{Source, microphone::MicrophoneBuilder};
@@ -17,6 +20,9 @@ use crate::{
 /// contestar a algo que se dijo hace un minuto.
 const QUEUE_SIZE: usize = 2;
 const RETRY: Duration = Duration::from_secs(3);
+/// Espera tras un corte pasajero: uno que llega después de haber escuchado un rato
+const REOPEN: Duration = Duration::from_millis(300);
+const WORKED: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum MicState {
@@ -124,6 +130,7 @@ fn listen(
         .open_stream()
         .map_err(|e| anyhow!("no se pudo abrir el micrófono: {e}"))?;
     state.send_replace(MicState::Listening);
+    let opened = Instant::now();
 
     let mut resampler = Resampler::new(mic.sample_rate().get(), mic.channels().get());
     let mut segmenter = Segmenter::new(options.silence_ms, options.min_speech_ms);
@@ -150,6 +157,13 @@ fn listen(
                 warn!("frase perdida: Whisper va más lento que tú");
             }
         }
+    }
+    // En Windows, un aviso pasajero del sistema de audio también corta la captura. Si de
+    // verdad ya no hay micrófono, el fallo saldrá al abrirlo
+    if opened.elapsed() >= WORKED {
+        warn!("se cortó el micrófono; se abre otra vez");
+        thread::sleep(REOPEN);
+        return Ok(());
     }
     Err(anyhow!("se desconectó el micrófono"))
 }
