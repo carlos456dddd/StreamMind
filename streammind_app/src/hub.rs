@@ -218,6 +218,7 @@ impl Hub {
             Some(model) => Err(anyhow!(
                 "Ollama está abierto, pero falta el modelo {model}. Descárgalo con: ollama pull {model}"
             )),
+            None if models.len() == 1 => Ok("Conectado: 1 modelo descargado".into()),
             None => Ok(format!("Conectado: {} modelos descargados", models.len())),
         };
         Ok((models, result))
