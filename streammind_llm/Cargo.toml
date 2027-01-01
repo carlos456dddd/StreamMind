@@ -1,0 +1,21 @@
+[package]
+name = "streammind_llm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anthropic = {workspace = true}
+anyhow = {workspace = true}
+reqwest = {workspace = true}
+serde = {workspace = true}
+serde_json = {workspace = true}
+thiserror = {workspace = true}
+tokio = {workspace = true}
+tracing = {workspace = true}
+streammind_core = {path = "../streammind_core"}
+streammind_db = {path = "../streammind_db"}
+streammind_events = {path = "../streammind_events"}
+
+[dev-dependencies]
+anthropic = {workspace = true, features = ["test-util"]}
+chrono = {workspace = true}

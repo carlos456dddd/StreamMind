@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -8,7 +8,7 @@ use std::{
 
 use streammind_core::{
     EngineConfig,
-    bot::responder::{PlaceholderResponder, Responder, ResponseFuture},
+    bot::responder::{PlaceholderResponder, Reply, ReplyRequest, Responder, ResponseFuture},
     manager::bot_manager::BotManager,
 };
 use streammind_db::models::bots::{Bot, PersonalityStats};
@@ -170,6 +170,13 @@ async fn la_personalidad_se_cambia_en_vivo() {
     m.shutdown().await;
 }
 
+fn reply() -> Reply {
+    Reply {
+        text: "ok".to_string(),
+        model: "prueba".to_string(),
+    }
+}
+
 /// Cuenta cuántas respuestas se generan a la vez.
 #[derive(Default)]
 struct Counting {
@@ -179,14 +186,14 @@ struct Counting {
 }
 
 impl Responder for Counting {
-    fn respond(&self, _: Bot, _: StreamEvent) -> ResponseFuture {
+    fn respond(&self, _: ReplyRequest) -> ResponseFuture {
         let (active, max, total) = (self.active.clone(), self.max.clone(), self.total.clone());
         Box::pin(async move {
             max.fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
             sleep(Duration::from_millis(2)).await;
             active.fetch_sub(1, Ordering::SeqCst);
             total.fetch_add(1, Ordering::SeqCst);
-            Ok("ok".to_string())
+            Ok(reply())
         })
     }
 }
@@ -220,16 +227,16 @@ async fn diez_bots_a_la_vez_nunca_responden_juntos() {
 struct Faulty;
 
 impl Responder for Faulty {
-    fn respond(&self, _: Bot, event: StreamEvent) -> ResponseFuture {
+    fn respond(&self, request: ReplyRequest) -> ResponseFuture {
         Box::pin(async move {
-            match event {
+            match request.event {
                 StreamEvent::ChatMessage { content, .. } if content == "panic" => {
                     panic!("fallo a propósito")
                 }
                 StreamEvent::ChatMessage { content, .. } if content == "colgado" => {
                     std::future::pending().await
                 }
-                _ => Ok("ok".to_string()),
+                _ => Ok(reply()),
             }
         })
     }
@@ -271,5 +278,68 @@ async fn el_apagado_espera_a_todos_los_bots() {
     assert!(m.get_all_statuses().await.is_empty());
     assert!(m.broadcast_event(chat("tarde")).await.is_err());
     assert!(m.spawn_bot(bot(0, 1.0)).is_err());
+    m.shutdown().await;
+}
+
+/// Guarda lo que recibe cada respuesta.
+#[derive(Default)]
+struct Recording(Arc<Mutex<Vec<ReplyRequest>>>);
+
+impl Responder for Recording {
+    fn respond(&self, request: ReplyRequest) -> ResponseFuture {
+        self.0.lock().unwrap().push(request);
+        Box::pin(async { Ok(reply()) })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn si_nombran_a_un_bot_responde_ese_y_con_la_conversacion() {
+    let recording = Recording::default();
+    let requests = recording.0.clone();
+    let m = BotManager::new(EngineConfig::default(), Arc::new(recording));
+    // Nada sociables: solo contestan si les nombran
+    for i in 0..3 {
+        m.spawn_bot(bot(i, 0.0)).unwrap();
+    }
+    let info = StreamEvent::StreamInfo {
+        key: "tema".to_string(),
+        value: "Rust".to_string(),
+    };
+    for event in [info, chat("hola"), chat("¿Qué opinas, bot-1?")] {
+        m.broadcast_event(event).await.unwrap();
+    }
+    sleep(Duration::from_secs(5)).await;
+    m.shutdown().await;
+
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].bot.name, "Bot-1");
+    assert!(requests[0].named);
+    assert_eq!(requests[0].stream_info["tema"], "Rust");
+    assert!(matches!(
+        &requests[0].history[..],
+        [StreamEvent::ChatMessage { content, .. }] if content == "hola"
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn un_bot_leal_acompana_al_streamer_aunque_sea_poco_sociable() {
+    let m = manager(EngineConfig::default(), 0, 0.0);
+    let mut loyal = bot(0, 0.0);
+    loyal.personality_stats.loyalty = Some(1.0);
+    m.spawn_bot(loyal).unwrap();
+
+    m.broadcast_event(chat("hola")).await.unwrap();
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(m.get_all_statuses().await[0].responses_generated, 0);
+
+    m.broadcast_event(StreamEvent::StreamerVoice {
+        content: "hola".to_string(),
+        timestamp: chrono::Utc::now(),
+    })
+    .await
+    .unwrap();
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(m.get_all_statuses().await[0].responses_generated, 1);
     m.shutdown().await;
 }

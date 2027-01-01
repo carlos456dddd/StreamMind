@@ -2,7 +2,7 @@ use anyhow;
 
 use crate::models::{
     bots::Comprobations,
-    model_con::{bot_manager, database, log, monitor, ollama, stream, stt, tts, youtube},
+    model_con::{ai, bot_manager, database, log, monitor, ollama, stream, stt, tts, youtube},
 };
 
 pub trait ComprobationConfig {
@@ -13,6 +13,7 @@ pub trait ComprobationConfig {
 pub struct AppConfig {
     pub stream: stream::StreamConfig,
     pub database: database::DatabaseConfig,
+    pub ai: ai::AiConfig,
     pub ollama: ollama::OllamaConfig,
     pub youtube: youtube::YoutubeConfig,
     pub tts: tts::TtsConfig,
@@ -26,6 +27,7 @@ pub struct AppConfig {
 pub enum ErrorPath {
     Stream,
     Database,
+    Ai,
     Ollama,
     Youtube,
     Tts,
@@ -41,6 +43,11 @@ impl ComprobationConfig for AppConfig {
         match self.database.validate() {
             Ok(_x) => {}
             Err(d) => errors_two.push((ErrorPath::Database, d)),
+        }
+
+        match self.ai.validate() {
+            Ok(_x) => {}
+            Err(d) => errors_two.push((ErrorPath::Ai, d)),
         }
 
         match self.ollama.validate() {

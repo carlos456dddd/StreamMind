@@ -13,7 +13,7 @@ use streammind_db::{
     },
     queries::insert_bot_metrics,
 };
-use streammind_events::{BotCommand, BotStatus, StreamEvent};
+use streammind_events::{Addressing, BotCommand, BotStatus, StreamEvent};
 use tokio::{
     sync::{broadcast, mpsc, oneshot},
     task::JoinHandle,
@@ -30,7 +30,13 @@ use crate::{
 const CHANNEL_SIZE: usize = 256;
 const STATUS_TIMEOUT: Duration = Duration::from_secs(1);
 
-type Actors = Arc<DashMap<String, mpsc::Sender<BotCommand>>>;
+type Actors = Arc<DashMap<String, ActorHandle>>;
+
+#[derive(Clone)]
+struct ActorHandle {
+    name: String,
+    tx: mpsc::Sender<BotCommand>,
+}
 
 /// Orquestador: recibe los eventos por un bus único y los reparte a todos los bots.
 pub struct BotManager {
@@ -95,7 +101,10 @@ impl BotManager {
         let name = bot.name.clone();
         match self.actors.entry(id.clone()) {
             Entry::Occupied(_) => bail!("el bot {name} ya está en marcha"),
-            Entry::Vacant(slot) => slot.insert(tx),
+            Entry::Vacant(slot) => slot.insert(ActorHandle {
+                name: name.clone(),
+                tx,
+            }),
         };
 
         let actor = tokio::spawn(
@@ -146,7 +155,7 @@ impl BotManager {
         stats: PersonalityStats,
     ) -> Result<(), anyhow::Error> {
         // Se clona para no retener el mapa durante el await
-        let tx = self.actors.get(bot_id).map(|a| a.value().clone());
+        let tx = self.actors.get(bot_id).map(|a| a.tx.clone());
         tx.with_context(|| format!("no hay ningún bot con id {bot_id}"))?
             .send(BotCommand::UpdateStats(stats))
             .await
@@ -156,7 +165,7 @@ impl BotManager {
     /// Estado de todos los bots, ordenado por nombre. Omite a los que no contesten a tiempo.
     pub async fn get_all_statuses(&self) -> Vec<BotStatus> {
         let mut statuses: Vec<BotStatus> = join_all(senders(&self.actors).into_iter().map(
-            |(id, tx)| async move {
+            |(id, ActorHandle { tx, .. })| async move {
                 let (reply_tx, reply_rx) = oneshot::channel();
                 let ask = async {
                     tx.send(BotCommand::GetStatus(reply_tx)).await.ok()?;
@@ -213,7 +222,7 @@ impl BotManager {
     }
 }
 
-fn senders(actors: &Actors) -> Vec<(String, mpsc::Sender<BotCommand>)> {
+fn senders(actors: &Actors) -> Vec<(String, ActorHandle)> {
     actors
         .iter()
         .map(|a| (a.key().clone(), a.value().clone()))
@@ -234,8 +243,8 @@ async fn dispatch(
         if event == StreamEvent::Shutdown {
             // Cerrar primero: así ningún bot se queda esperando sitio en el bus
             events.close();
-            for (_, tx) in senders(&actors) {
-                let _ = tx.send(BotCommand::Shutdown).await;
+            for (_, actor) in senders(&actors) {
+                let _ = actor.tx.send(BotCommand::Shutdown).await;
             }
             return;
         }
@@ -248,17 +257,49 @@ async fn dispatch(
             StreamEvent::BotMessage { bot_id, .. } => Some(bot_id.clone()),
             _ => None,
         };
-        for (id, tx) in senders(&actors) {
-            if author.as_ref() == Some(&id) {
-                continue;
-            }
+        let targets: Vec<(String, ActorHandle, bool)> = senders(&actors)
+            .into_iter()
+            .filter(|(id, _)| author.as_ref() != Some(id))
+            .map(|(id, actor)| {
+                let named = names(&event, &actor.name);
+                (id, actor, named)
+            })
+            .collect();
+        let anyone_named = targets.iter().any(|(_, _, named)| *named);
+
+        for (id, actor, named) in targets {
+            let addressing = match (named, anyone_named) {
+                (true, _) => Addressing::Me,
+                (false, true) => Addressing::Other,
+                (false, false) => Addressing::Everyone,
+            };
             // Sin await: un bot atascado no puede frenar a los demás
-            if tx
-                .try_send(BotCommand::ProcessEvent(event.clone()))
+            if actor
+                .tx
+                .try_send(BotCommand::ProcessEvent(event.clone(), addressing))
                 .is_err()
             {
                 warn!(bot_id = %id, "evento perdido: el bot está saturado o detenido");
             }
         }
     }
+}
+
+/// Si una persona nombra al bot. Entre bots no cuenta: se nombran a menudo al
+/// conversar y se obligarían a contestar unos a otros.
+fn names(event: &StreamEvent, bot_name: &str) -> bool {
+    let (StreamEvent::ChatMessage { content, .. } | StreamEvent::StreamerVoice { content, .. }) =
+        event
+    else {
+        return false;
+    };
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let name = words(bot_name);
+    !name.is_empty() && words(content).windows(name.len()).any(|w| w == name)
 }

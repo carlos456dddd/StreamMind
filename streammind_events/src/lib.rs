@@ -21,6 +21,8 @@ pub enum StreamEvent {
         bot_id: String,
         bot_name: String,
         content: String,
+        /// Qué modelo la generó
+        model: String,
     },
     /// Información del stream (horario, juego, anuncio), siempre de tipo neutral
     StreamInfo { key: String, value: String },
@@ -35,10 +37,21 @@ impl StreamEvent {
     }
 }
 
+/// A quién nombra un mensaje, visto por el bot que lo recibe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Addressing {
+    /// No nombra a ningún bot
+    Everyone,
+    /// Nombra a este bot
+    Me,
+    /// Nombra a otro bot y a este no
+    Other,
+}
+
 /// Mensajes que el BotManager envía a cada bot.
 #[derive(Debug)]
 pub enum BotCommand {
-    ProcessEvent(StreamEvent),
+    ProcessEvent(StreamEvent, Addressing),
     /// Para editar la personalidad en vivo desde el panel
     UpdateStats(PersonalityStats),
     GetStatus(oneshot::Sender<BotStatus>),

@@ -1,0 +1,154 @@
+use std::{sync::Arc, time::Duration};
+
+use anyhow::{anyhow, bail};
+use streammind_core::bot::responder::{Reply, ReplyRequest, Responder, ResponseFuture};
+use streammind_events::StreamEvent;
+use tokio::time::timeout;
+use tracing::warn;
+
+use crate::{
+    LlmError,
+    claude::Claude,
+    ollama::Ollama,
+    prompt::{self, Prompt},
+};
+
+/// Tipos de respuesta que se pueden asignar a Claude o al modelo local.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Work {
+    /// Contestar al streamer
+    Streamer,
+    /// Contestar a alguien del chat que nombra al bot
+    Mentions,
+    /// Contestar al resto del chat
+    Chat,
+    /// Charla entre bots
+    Bots,
+}
+
+impl Work {
+    fn of(request: &ReplyRequest) -> Self {
+        match request.event {
+            StreamEvent::StreamerVoice { .. } => Self::Streamer,
+            StreamEvent::BotMessage { .. } => Self::Bots,
+            _ if request.named => Self::Mentions,
+            _ => Self::Chat,
+        }
+    }
+}
+
+/// Reparte las respuestas entre Claude y el modelo local. Si el elegido falla,
+/// prueba con el otro.
+#[derive(Clone)]
+pub struct Router(Arc<Inner>);
+
+struct Inner {
+    claude: Option<Claude>,
+    local: Option<Ollama>,
+    claude_for: Vec<Work>,
+    streamer_name: String,
+    /// Cuánto se espera al primero antes de pasar al otro
+    first_attempt: Duration,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Provider {
+    Claude,
+    Local,
+}
+
+impl Router {
+    pub fn new(
+        claude: Option<Claude>,
+        local: Option<Ollama>,
+        claude_for: Vec<Work>,
+        streamer_name: String,
+        first_attempt: Duration,
+    ) -> Result<Self, anyhow::Error> {
+        if claude.is_none() && local.is_none() {
+            bail!(
+                "no hay ningún modelo disponible: falta la clave de Claude y el modelo local está desactivado"
+            );
+        }
+        Ok(Self(Arc::new(Inner {
+            claude,
+            local,
+            claude_for,
+            streamer_name,
+            first_attempt,
+        })))
+    }
+}
+
+impl Responder for Router {
+    fn respond(&self, request: ReplyRequest) -> ResponseFuture {
+        let inner = self.0.clone();
+        Box::pin(async move { inner.respond(request).await })
+    }
+}
+
+impl Inner {
+    async fn respond(&self, request: ReplyRequest) -> Result<Reply, anyhow::Error> {
+        let prompt = prompt::build(&request, &self.streamer_name);
+        let mut order = if self.claude_for.contains(&Work::of(&request)) {
+            vec![Provider::Claude, Provider::Local]
+        } else {
+            vec![Provider::Local, Provider::Claude]
+        };
+        order.retain(|p| match p {
+            Provider::Claude => self.claude.is_some(),
+            Provider::Local => self.local.is_some(),
+        });
+
+        let mut last_error = anyhow!("no hay ningún modelo disponible");
+        for (i, provider) in order.iter().enumerate() {
+            let attempt = self.generate(*provider, &request, &prompt);
+            // El último no lleva límite propio: ya lo pone el bot con response_timeout
+            let result = if i + 1 < order.len() {
+                timeout(self.first_attempt, attempt)
+                    .await
+                    .unwrap_or_else(|_| Err(LlmError::Failed(anyhow!("tardó demasiado"))))
+            } else {
+                attempt.await
+            };
+            match result {
+                Ok(reply) => return Ok(reply),
+                Err(e @ LlmError::Refused(_)) => return Err(e.into()),
+                Err(e) => {
+                    let name = if *provider == Provider::Claude {
+                        "Claude"
+                    } else {
+                        "el modelo local"
+                    };
+                    warn!(bot = %request.bot.name, "{name} no respondió: {e}");
+                    last_error = e.into();
+                }
+            }
+        }
+        Err(last_error)
+    }
+
+    async fn generate(
+        &self,
+        provider: Provider,
+        request: &ReplyRequest,
+        prompt: &Prompt,
+    ) -> Result<Reply, LlmError> {
+        match (provider, &self.claude, &self.local) {
+            (Provider::Claude, Some(claude), _) => Ok(Reply {
+                text: claude.generate(prompt).await?,
+                model: claude.model().to_string(),
+            }),
+            (Provider::Local, _, Some(local)) => {
+                let model = &request.bot.model_name;
+                let context = request.bot.max_ctx_tokens.unwrap_or(4096).max(512) as usize;
+                Ok(Reply {
+                    text: local.generate(model, context, prompt).await?,
+                    model: model.clone(),
+                })
+            }
+            _ => Err(LlmError::Failed(anyhow!("modelo no disponible"))),
+        }
+    }
+}

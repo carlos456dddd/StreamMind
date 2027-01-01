@@ -1,6 +1,8 @@
 //! Aplicación de escritorio de StreamMind.
 //!
-//! Con `--demo` funciona sin MySQL ni claves: carga los bots de los TOML y no guarda nada.
+//! - Sin opciones usa MySQL y los modelos de lenguaje.
+//! - `--sin-mysql` usa los modelos, pero no guarda nada.
+//! - `--demo` contesta con textos de prueba: no necesita MySQL, claves ni modelos.
 
 mod panel;
 
@@ -10,22 +12,36 @@ use anyhow::{Context, anyhow};
 use eframe::egui;
 use panel::{Panel, spawn_status_updates};
 use streammind_config::{
-    loader::{load_all_bot_configs, load_app_config},
-    models::model_con::{log::Level, monitor::Theme},
+    loader::{load_all_bot_configs, load_app_config, read_app_config},
+    models::{
+        bots::Comprobations,
+        config::AppConfig,
+        model_con::{ai::ClaudeWork, log::Level, monitor::Theme},
+    },
     sync::{new_bot_from_config, sync_bots_to_db},
 };
 use streammind_core::{
-    EngineConfig, bot::responder::PlaceholderResponder, manager::bot_manager::BotManager,
+    EngineConfig,
+    bot::responder::{PlaceholderResponder, Responder},
+    manager::bot_manager::BotManager,
 };
 use streammind_db::{models::bots::Bot, pool::create_pool};
+use streammind_events::StreamEvent;
+use streammind_llm::{
+    budget::Budget,
+    claude::Claude,
+    ollama::{Ollama, OllamaOptions},
+    router::{Router, Work},
+};
 
 struct Setup {
+    config: AppConfig,
     bots: Vec<Bot>,
-    engine: EngineConfig,
+    responder: Arc<dyn Responder>,
+    /// Solo si Claude está activo
+    budget: Option<Budget>,
     pool: Option<sqlx::MySqlPool>,
-    log_level: tracing::Level,
-    window: [f32; 2],
-    theme: egui::ThemePreference,
+    demo: bool,
 }
 
 fn main() -> Result<(), anyhow::Error> {
@@ -34,46 +50,94 @@ fn main() -> Result<(), anyhow::Error> {
     {
         env::set_current_dir("streammind_config")?;
     }
+    // El archivo .env es opcional
+    dotenvy::dotenv().ok();
 
+    let has_flag = |flag: &str| env::args().any(|a| a == flag);
     let runtime = tokio::runtime::Runtime::new()?;
-    let setup = if env::args().any(|a| a == "--demo") {
-        demo_setup()?
+    let setup = if has_flag("--demo") {
+        setup_without_db(true)?
+    } else if has_flag("--sin-mysql") {
+        setup_without_db(false)?
     } else {
         runtime
             .block_on(full_setup())
-            .context("no se pudo iniciar; para probar sin MySQL ni claves usa --demo")?
+            .context("no se pudo iniciar; para probar sin MySQL usa --sin-mysql o --demo")?
     };
+    let config = setup.config;
 
     tracing_subscriber::fmt()
-        .with_max_level(setup.log_level)
+        .with_max_level(match config.log.level {
+            Level::Trace => tracing::Level::TRACE,
+            Level::Debug => tracing::Level::DEBUG,
+            Level::Info => tracing::Level::INFO,
+            Level::Warn => tracing::Level::WARN,
+            Level::Error => tracing::Level::ERROR,
+        })
         .init();
 
     // El motor lanza tareas de Tokio, así que necesita estar dentro del runtime
     let _guard = runtime.enter();
-    let responder = PlaceholderResponder {
-        delay: Duration::from_millis(1200),
+    let limits = &config.bot_manager;
+    let engine = EngineConfig {
+        max_bots: limits.max_bots.into(),
+        max_bot_to_bot_turns: limits.max_bot_to_bot_turns.into(),
+        bot_cooldown: Duration::from_millis(limits.bot_cooldown_ms.into()),
+        response_timeout: Duration::from_millis(limits.response_timeout_ms.into()),
+        broadcast_bot_messages: limits.broadcast_bot_messages,
+        speaking_time: Duration::from_millis(1200),
     };
-    let manager = Arc::new(BotManager::new(setup.engine, Arc::new(responder)));
+    let manager = Arc::new(BotManager::new(engine, setup.responder));
     for bot in setup.bots {
         manager.spawn_bot(bot)?;
     }
 
+    let window = [
+        config.monitor.window_width.into(),
+        config.monitor.window_height.into(),
+    ];
+    let theme = match config.monitor.theme {
+        Theme::Dark => egui::ThemePreference::Dark,
+        Theme::Light => egui::ThemePreference::Light,
+        Theme::System => egui::ThemePreference::System,
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("StreamMind")
-            .with_inner_size(setup.window)
+            .with_inner_size(window)
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()
     };
-    let (app_manager, pool) = (manager.clone(), setup.pool.clone());
+    let (app_manager, pool, budget, demo) = (
+        manager.clone(),
+        setup.pool.clone(),
+        setup.budget,
+        setup.demo,
+    );
     let result = eframe::run_native(
         "StreamMind",
         options,
         Box::new(move |cc| {
-            cc.egui_ctx.set_theme(setup.theme);
-            let demo = pool.is_none();
+            cc.egui_ctx.set_theme(theme);
+            let storage = match (demo, pool.is_some()) {
+                (true, _) => "Modo demo: respuestas de prueba",
+                (false, false) => "Sin MySQL: no se guarda nada",
+                (false, true) => "Conectado a MySQL",
+            };
             let statuses = spawn_status_updates(app_manager.clone(), pool, cc.egui_ctx.clone());
-            Ok(Box::new(Panel::new(app_manager, statuses, demo)))
+            let panel = Panel::new(&app_manager, statuses, storage, budget);
+            // Después de crear el panel, para que también lo muestre
+            for (key, value) in [
+                ("título", config.stream.stream_title.clone()),
+                ("tema", config.stream.game_or_topic.clone()),
+                ("horario", config.stream.schedule.join(", ")),
+            ] {
+                let key = key.to_string();
+                app_manager
+                    .event_sender()
+                    .try_send(StreamEvent::StreamInfo { key, value })?;
+            }
+            Ok(Box::new(panel))
         }),
     );
 
@@ -92,56 +156,98 @@ fn main() -> Result<(), anyhow::Error> {
     result.map_err(|e| anyhow!("no se pudo abrir la ventana: {e}"))
 }
 
-fn demo_setup() -> Result<Setup, anyhow::Error> {
-    let bots = load_all_bot_configs(Path::new("config/bots"))?;
+fn setup_without_db(demo: bool) -> Result<Setup, anyhow::Error> {
+    let config = read_app_config()?;
+    let bots = load_all_bot_configs(Path::new(&config.bot_manager.bots_config_dir))?;
+    let (responder, budget): (Arc<dyn Responder>, _) = if demo {
+        let delay = Duration::from_millis(1200);
+        (Arc::new(PlaceholderResponder { delay }), None)
+    } else {
+        config
+            .ai
+            .validate()
+            .map_err(|e| anyhow!("configuración inválida en [ai]: {e:?}"))?;
+        models(&config)?
+    };
     Ok(Setup {
         bots: bots.iter().map(new_bot_from_config).collect(),
-        engine: EngineConfig {
-            speaking_time: Duration::from_millis(1200),
-            ..Default::default()
-        },
+        config,
+        responder,
+        budget,
         pool: None,
-        log_level: tracing::Level::INFO,
-        window: [1000.0, 640.0],
-        theme: egui::ThemePreference::Dark,
+        demo,
     })
 }
 
 async fn full_setup() -> Result<Setup, anyhow::Error> {
     let config = load_app_config().map_err(|e| anyhow!("configuración inválida: {e:?}"))?;
+    let (responder, budget) = models(&config)?;
     let pool = create_pool().await?;
     let bot_configs = load_all_bot_configs(Path::new(&config.bot_manager.bots_config_dir))?;
     let bots = sync_bots_to_db(&pool, &bot_configs)
         .await
         .map_err(|e| anyhow!("no se pudieron sincronizar los bots: {e:?}"))?;
-
-    let limits = &config.bot_manager;
     Ok(Setup {
+        config,
         bots,
-        engine: EngineConfig {
-            max_bots: limits.max_bots.into(),
-            max_bot_to_bot_turns: limits.max_bot_to_bot_turns.into(),
-            bot_cooldown: Duration::from_millis(limits.bot_cooldown_ms.into()),
-            response_timeout: Duration::from_millis(limits.response_timeout_ms.into()),
-            broadcast_bot_messages: limits.broadcast_bot_messages,
-            speaking_time: Duration::from_millis(1200),
-        },
+        responder,
+        budget,
         pool: Some(pool),
-        log_level: match config.log.level {
-            Level::Trace => tracing::Level::TRACE,
-            Level::Debug => tracing::Level::DEBUG,
-            Level::Info => tracing::Level::INFO,
-            Level::Warn => tracing::Level::WARN,
-            Level::Error => tracing::Level::ERROR,
-        },
-        window: [
-            config.monitor.window_width.into(),
-            config.monitor.window_height.into(),
-        ],
-        theme: match config.monitor.theme {
-            Theme::Dark => egui::ThemePreference::Dark,
-            Theme::Light => egui::ThemePreference::Light,
-            Theme::System => egui::ThemePreference::System,
-        },
+        demo: false,
     })
+}
+
+/// Prepara Claude y Ollama según la sección `[ai]`.
+fn models(config: &AppConfig) -> Result<(Arc<dyn Responder>, Option<Budget>), anyhow::Error> {
+    let ai = &config.ai;
+    let claude = match ai.use_claude.then(anthropic::Client::from_env) {
+        Some(Ok(client)) => {
+            let budget = Budget::new(ai.max_session_usd);
+            Some(Claude::new(client, &ai.claude_model, budget)?)
+        }
+        Some(Err(e)) => {
+            eprintln!(
+                "Claude desactivado: {e}. Define ANTHROPIC_API_KEY en el archivo .env para usarlo."
+            );
+            None
+        }
+        None => None,
+    };
+
+    let local = if ai.use_local {
+        Some(Ollama::new(OllamaOptions {
+            // En default.toml, host es el nombre de una variable de entorno
+            host: env::var(&config.ollama.host)
+                .unwrap_or_else(|_| "http://localhost:11434".to_string()),
+            timeout: Duration::from_secs(config.ollama.request_timeout_secs.into()),
+            max_tokens: config.ollama.max_tokens.into(),
+            temperature: config.ollama.temperature,
+            keep_alive: config.ollama.keep_alive.clone(),
+        })?)
+    } else {
+        None
+    };
+
+    let claude_for = ai
+        .claude_for
+        .iter()
+        .map(|w| match w {
+            ClaudeWork::Streamer => Work::Streamer,
+            ClaudeWork::Mentions => Work::Mentions,
+            ClaudeWork::Chat => Work::Chat,
+            ClaudeWork::Bots => Work::Bots,
+        })
+        .collect();
+    let budget = claude.as_ref().map(|c| c.budget().clone());
+    // Deja tiempo para que el segundo modelo conteste antes de response_timeout_ms
+    let first_attempt =
+        Duration::from_millis(config.bot_manager.response_timeout_ms.into()).mul_f32(0.6);
+    let router = Router::new(
+        claude,
+        local,
+        claude_for,
+        config.stream.streamer_name.clone(),
+        first_attempt,
+    )?;
+    Ok((Arc::new(router), budget))
 }

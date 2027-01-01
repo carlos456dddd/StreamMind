@@ -17,6 +17,18 @@ connect_timeout_secs = 5
 run_migrations       = true        
 
 
+# Quién responde. Si el elegido falla, lo cubre el otro.
+[ai]
+use_claude           = true
+use_local            = true                # Ollama, en tu PC
+claude_model         = "claude-haiku-5-5"  # o claude-sonnet-5-6, claude-opus-5-6 (más caros)
+# Qué responde Claude; el resto lo hace el modelo local:
+#   "streamer" cuando hablas tú, "mentions" cuando el chat nombra a un bot,
+#   "chat" el resto del chat, "bots" la charla entre bots
+claude_for           = ["streamer", "mentions"]
+max_session_usd      = 0.10                # Tope de gasto cada vez que abres la aplicación
+
+
 [ollama]
 host                 = "HOST_OLLAMA"
 default_model        = "llama3.2:3b"   
@@ -55,9 +67,9 @@ vad_enabled          = true
 
 [bot_manager]
 max_bots              = 10           
-max_bot_to_bot_turns  = 3              
+max_bot_to_bot_turns  = 1              # Los bots acompañan al streamer: entre ellos, lo justo
 bot_cooldown_ms       = 3000           
-response_timeout_ms   = 15000         
+response_timeout_ms   = 30000         
 bots_config_dir       = "./config/bots" 
 streamer_priority     = true           
 broadcast_bot_messages = true          

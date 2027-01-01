@@ -8,6 +8,7 @@ use chrono::{Local, Utc};
 use eframe::egui::{self, Align, Color32, Layout, RichText};
 use streammind_core::manager::bot_manager::BotManager;
 use streammind_events::{BotState, BotStatus, StreamEvent};
+use streammind_llm::budget::Budget;
 use tokio::{
     sync::{
         broadcast::{self, error::TryRecvError},
@@ -63,6 +64,8 @@ struct Line {
     author: String,
     color: Color32,
     text: String,
+    /// Qué modelo lo escribió, si fue un bot
+    model: Option<String>,
 }
 
 pub struct Panel {
@@ -72,12 +75,18 @@ pub struct Panel {
     lines: VecDeque<Line>,
     input: String,
     as_streamer: bool,
-    demo: bool,
+    storage: &'static str,
+    budget: Option<Budget>,
     error: Option<String>,
 }
 
 impl Panel {
-    pub fn new(manager: Arc<BotManager>, statuses: Statuses, demo: bool) -> Self {
+    pub fn new(
+        manager: &BotManager,
+        statuses: Statuses,
+        storage: &'static str,
+        budget: Option<Budget>,
+    ) -> Self {
         Self {
             events: manager.event_sender(),
             bus: manager.subscribe(),
@@ -85,7 +94,8 @@ impl Panel {
             lines: VecDeque::new(),
             input: String::new(),
             as_streamer: true,
-            demo,
+            storage,
+            budget,
             error: None,
         }
     }
@@ -103,14 +113,21 @@ impl Panel {
     }
 
     fn add_line(&mut self, event: StreamEvent) {
+        let mut model = None;
         let (author, color, text) = match event {
             StreamEvent::ChatMessage {
                 user_name, content, ..
             } => (format!("{user_name} (chat)"), Color32::GRAY, content),
             StreamEvent::StreamerVoice { content, .. } => ("Streamer".to_string(), BLUE, content),
             StreamEvent::BotMessage {
-                bot_name, content, ..
-            } => (bot_name, GREEN, content),
+                bot_name,
+                content,
+                model: used,
+                ..
+            } => {
+                model = Some(used);
+                (bot_name, GREEN, content)
+            }
             StreamEvent::StreamInfo { key, value } => {
                 ("Info".to_string(), AMBER, format!("{key}: {value}"))
             }
@@ -124,6 +141,7 @@ impl Panel {
             author,
             color,
             text,
+            model,
         });
     }
 
@@ -159,10 +177,12 @@ impl Panel {
         ui.horizontal(|ui| {
             ui.heading("StreamMind");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.demo {
-                    ui.colored_label(AMBER, "Modo demo: no se guarda nada");
-                } else {
-                    ui.colored_label(GREEN, "Conectado a MySQL");
+                ui.weak(self.storage);
+                if let Some(budget) = &self.budget {
+                    ui.separator();
+                    let (spent, limit) = (budget.spent(), budget.limit());
+                    let color = if spent >= limit * 0.8 { AMBER } else { GREEN };
+                    ui.colored_label(color, format!("Claude: ${spent:.4} de ${limit:.2}"));
                 }
             });
         });
@@ -219,6 +239,9 @@ impl Panel {
                         ui.weak(&line.time);
                         ui.label(RichText::new(&line.author).color(line.color).strong());
                         ui.label(&line.text);
+                        if let Some(model) = &line.model {
+                            ui.weak(RichText::new(model).small());
+                        }
                     });
                 }
             });

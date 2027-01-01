@@ -1,0 +1,101 @@
+use std::time::Duration;
+
+use anyhow::{Context, anyhow, bail};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::prompt::Prompt;
+
+#[derive(Debug, Clone)]
+pub struct OllamaOptions {
+    pub host: String,
+    pub timeout: Duration,
+    pub max_tokens: u32,
+    pub temperature: f32,
+    /// Cuánto tiempo mantiene Ollama el modelo en memoria, por ejemplo "10m"
+    pub keep_alive: String,
+}
+
+#[derive(Clone)]
+pub struct Ollama {
+    http: reqwest::Client,
+    url: String,
+    options: OllamaOptions,
+}
+
+#[derive(Deserialize)]
+struct ChatResponse {
+    message: ChatMessage,
+}
+
+#[derive(Deserialize)]
+struct ChatMessage {
+    content: String,
+}
+
+impl Ollama {
+    pub fn new(options: OllamaOptions) -> Result<Self, anyhow::Error> {
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(2))
+            .timeout(options.timeout)
+            // Ollama está en este equipo o en la red local
+            .no_proxy()
+            .build()?;
+        let url = format!("{}/api/chat", options.host.trim_end_matches('/'));
+        Ok(Self { http, url, options })
+    }
+
+    pub async fn generate(
+        &self,
+        model: &str,
+        context_tokens: usize,
+        prompt: &Prompt,
+    ) -> Result<String, anyhow::Error> {
+        let body = json!({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": prompt.system},
+                {"role": "user", "content": prompt.user},
+            ],
+            "stream": false,
+            "keep_alive": self.options.keep_alive,
+            "options": {
+                "temperature": self.options.temperature,
+                "num_predict": self.options.max_tokens,
+                "num_ctx": context_tokens,
+            },
+        });
+        let response = self
+            .http
+            .post(&self.url)
+            .json(&body)
+            .send()
+            .await
+            .with_context(|| {
+                format!(
+                    "no se pudo hablar con Ollama en {}; ¿está abierto?",
+                    self.options.host
+                )
+            })?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let detail = response.text().await.unwrap_or_default();
+            // Es lo que devuelve si el modelo no está descargado
+            if status == reqwest::StatusCode::NOT_FOUND {
+                bail!("Ollama no encontró el modelo {model}; descárgalo con: ollama pull {model}");
+            }
+            bail!("Ollama respondió {status}: {detail}");
+        }
+
+        let reply: ChatResponse = response
+            .json()
+            .await
+            .context("no se entendió la respuesta de Ollama")?;
+        let text = reply.message.content.trim();
+        if text.is_empty() {
+            return Err(anyhow!("Ollama devolvió una respuesta vacía"));
+        }
+        Ok(text.to_string())
+    }
+}

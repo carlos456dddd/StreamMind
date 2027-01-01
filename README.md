@@ -554,15 +554,19 @@ log_rejected_messages = true
  
 ## Cómo Ejecutarlo
 
-Desde la raíz del repositorio, sin MySQL ni claves y sin guardar nada:
+Hace falta Rust 1.94.1 o posterior (`rustup update`). Desde la raíz del repositorio:
 
-```sh
-cargo run -p streammind_app -- --demo
-```
+| Comando | Qué necesita |
+|---|---|
+| `cargo run -p streammind_app -- --demo` | Nada. Los bots contestan con textos de prueba |
+| `cargo run -p streammind_app -- --sin-mysql` | Claude, Ollama o los dos. No guarda nada |
+| `cargo run -p streammind_app` | Lo anterior y MySQL |
 
-Con MySQL, usa el mismo comando sin `-- --demo`. Hacen falta las migraciones aplicadas y estas variables, por ejemplo en un archivo `.env`: `DATABASE_URL`, `HOST_OLLAMA`, `API_KEY`, `LIVE_CHAT_ID` y `CHANNEL_ID`.
+- **Claude:** crea una clave en la [consola de Claude](https://platform.claude.com/) y ponla en un archivo `.env` en la raíz: `ANTHROPIC_API_KEY=...`. Git ignora ese archivo; no subas nunca la clave.
+- **Modelo local:** instala [Ollama](https://ollama.com) y descarga el modelo con `ollama pull llama3.2:3b`.
+- **Con MySQL:** hacen falta las migraciones aplicadas y estas variables: `DATABASE_URL`, `HOST_OLLAMA` (normalmente `http://localhost:11434`), `API_KEY`, `LIVE_CHAT_ID` y `CHANNEL_ID`.
 
-De momento los bots contestan con textos de prueba.
+La sección `[ai]` de `streammind_config/config/default.toml` decide qué responde Claude, qué responde el modelo local y cuánto se puede gastar como máximo cada vez que se abre la aplicación.
 
 - Si `DATABASE_URL` está definida pero MySQL está apagado, la compilación falla. Define `SQLX_OFFLINE=true` para compilar con las consultas guardadas en `.sqlx/`.
 - Si cambias una consulta SQL, actualiza esa carpeta con `cargo sqlx prepare --workspace`.
