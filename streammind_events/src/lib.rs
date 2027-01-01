@@ -23,6 +23,8 @@ pub enum StreamEvent {
         content: String,
         /// Qué modelo la generó
         model: String,
+        /// Nombre de a quién contesta; None si es un aviso
+        reply_to: Option<String>,
     },
     /// Información del stream (horario, juego, anuncio), siempre de tipo neutral
     StreamInfo { key: String, value: String },
@@ -34,6 +36,16 @@ impl StreamEvent {
     /// Viene de una persona: el chat o el streamer.
     pub fn is_human(&self) -> bool {
         matches!(self, Self::ChatMessage { .. } | Self::StreamerVoice { .. })
+    }
+
+    /// Cómo se llama quien lo dice.
+    pub fn author(&self) -> Option<&str> {
+        match self {
+            Self::ChatMessage { user_name, .. } => Some(user_name),
+            Self::StreamerVoice { .. } => Some("Streamer"),
+            Self::BotMessage { bot_name, .. } => Some(bot_name),
+            Self::StreamInfo { .. } | Self::Shutdown => None,
+        }
     }
 }
 
@@ -61,6 +73,13 @@ pub enum BotCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Saying {
+    pub text: String,
+    pub model: String,
+    pub reply_to: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct BotStatus {
     pub bot_id: String,
     pub bot_name: String,
@@ -75,6 +94,8 @@ pub struct BotStatus {
     pub last_error: Option<String>,
     /// Recuerdos guardados en MySQL, si se está usando
     pub memories: Option<u64>,
+    /// Lo que está diciendo ahora mismo; al terminar sale como BotMessage
+    pub saying: Option<Saying>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

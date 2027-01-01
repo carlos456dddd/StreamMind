@@ -141,10 +141,11 @@ impl Panel {
                 bot_name,
                 content,
                 model: used,
+                reply_to,
                 ..
             } => {
                 model = Some(used);
-                (bot_name, GREEN, content)
+                (addressed(&bot_name, reply_to.as_deref()), GREEN, content)
             }
             StreamEvent::StreamInfo { key, value } => {
                 ("Info".to_string(), AMBER, format!("{key}: {value}"))
@@ -265,7 +266,21 @@ impl Panel {
     }
 
     fn conversation(&self, ui: &mut egui::Ui) {
-        if self.lines.is_empty() {
+        let speaking: Vec<Line> = {
+            let statuses = self.statuses.lock().unwrap_or_else(PoisonError::into_inner);
+            let line = |s: &BotStatus| {
+                let saying = s.saying.as_ref()?;
+                Some(Line {
+                    time: "Hablando".to_string(),
+                    author: addressed(&s.bot_name, saying.reply_to.as_deref()),
+                    color: GREEN,
+                    text: saying.text.clone(),
+                    model: Some(saying.model.clone()),
+                })
+            };
+            statuses.iter().filter_map(line).collect()
+        };
+        if self.lines.is_empty() && speaking.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.weak("Escribe un mensaje abajo para que los bots respondan");
             });
@@ -275,7 +290,7 @@ impl Panel {
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                for line in &self.lines {
+                for line in self.lines.iter().chain(&speaking) {
                     ui.horizontal_wrapped(|ui| {
                         ui.weak(&line.time);
                         ui.label(RichText::new(&line.author).color(line.color).strong());
@@ -342,6 +357,14 @@ impl Panel {
                 }
             });
         });
+    }
+}
+
+/// "Pedro a Aria": así se ve a quién contesta cada bot.
+fn addressed(bot: &str, to: Option<&str>) -> String {
+    match to {
+        Some(to) => format!("{bot} a {to}"),
+        None => bot.to_string(),
     }
 }
 

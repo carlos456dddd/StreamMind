@@ -2,7 +2,7 @@ use std::{future::pending, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, anyhow};
 use streammind_db::models::bots::Bot;
-use streammind_events::{Addressing, BotCommand, BotState, BotStatus, StreamEvent};
+use streammind_events::{Addressing, BotCommand, BotState, BotStatus, Saying, StreamEvent};
 use tokio::{
     sync::mpsc,
     task::JoinSet,
@@ -262,8 +262,9 @@ impl BotActor {
                     self.last_error = Some(format!("No pudo hablar, respondió por escrito.\n{e}"));
                 }
                 self.counters.responses += 1;
-                if let (Some(memory), Some((event, named))) = (&self.memory, self.answering.take())
-                {
+                let answered = self.answering.take();
+                let reply_to = author(answered.as_ref());
+                if let (Some(memory), Some((event, named))) = (&self.memory, answered) {
                     memory.remember_reply(&self.bot, &event, named, &reply.text);
                 }
                 // Primero se suelta el turno: si no, nadie podría contestar a este mensaje
@@ -273,6 +274,7 @@ impl BotActor {
                     bot_name: self.bot.name.clone(),
                     content: reply.text,
                     model: reply.model,
+                    reply_to,
                 };
                 self.context.push(message.clone());
                 if self.event_tx.send(message).await.is_err() {
@@ -300,8 +302,22 @@ impl BotActor {
             responses_generated: self.counters.responses,
             last_error: self.last_error.clone(),
             memories: self.memory.as_ref().map(|m| m.count(&self.bot.id)),
+            saying: match &self.job {
+                Some(Job::Speaking { reply, .. }) => Some(Saying {
+                    text: reply.text.clone(),
+                    model: reply.model.clone(),
+                    reply_to: author(self.answering.as_ref()),
+                }),
+                _ => None,
+            },
         }
     }
+}
+
+fn author(answering: Option<&(StreamEvent, bool)>) -> Option<String> {
+    answering
+        .and_then(|(event, _)| event.author())
+        .map(str::to_string)
 }
 
 fn max_tokens(bot: &Bot) -> usize {

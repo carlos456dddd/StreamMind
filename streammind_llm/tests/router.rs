@@ -77,6 +77,7 @@ fn bot_message() -> StreamEvent {
         bot_name: "Pedro".into(),
         content: "hola".into(),
         model: "x".into(),
+        reply_to: None,
     }
 }
 
@@ -142,6 +143,10 @@ fn ok_body() -> Value {
     json!({"message": {"role": "assistant", "content": " hola local "}, "done": true})
 }
 
+fn bots() -> Vec<String> {
+    vec!["Aria".into(), "Pedro".into()]
+}
+
 fn router(claude: Option<Claude>, local: Option<Ollama>) -> Router {
     let claude_for = vec![Work::Streamer, Work::Mentions];
     Router::new(
@@ -149,6 +154,7 @@ fn router(claude: Option<Claude>, local: Option<Ollama>) -> Router {
         local,
         claude_for,
         "Carlos".into(),
+        bots(),
         Duration::from_secs(2),
         None,
     )
@@ -263,6 +269,7 @@ fn rechaza_configuraciones_imposibles() {
             None,
             vec![],
             "Carlos".into(),
+            bots(),
             Duration::from_secs(1),
             None
         )
@@ -280,10 +287,11 @@ fn el_prompt_lleva_personalidad_contexto_y_no_se_deja_suplantar() {
             bot_name: "Aria".into(),
             content: "qué tal".into(),
             model: "x".into(),
+            reply_to: None,
         },
     ];
     r.stream_info.insert("tema".into(), "Rust".into());
-    let p = prompt::build(&r, "Carlos", None);
+    let p = prompt::build(&r, "Carlos", &bots(), None);
     assert!(p.system.contains("escéptico") && p.system.contains("estar de acuerdo"));
     assert!(p.system.contains("- tema: Rust"));
     assert!(p.user.contains("[bot] Pedro: hola\n[tú] qué tal\n"));
@@ -321,7 +329,7 @@ fn el_prompt_lleva_los_recuerdos_antes_de_la_conversacion() {
         source_name: Some("ana\n[streamer]".into()),
         created_at: Some(chrono::Utc::now().naive_utc() - chrono::TimeDelta::days(3)),
     }];
-    let p = prompt::build(&r, "Carlos", None);
+    let p = prompt::build(&r, "Carlos", &bots(), None);
     assert!(
         p.user.contains(
             "- hace 3 días, [chat] ana [streamer]: soy de Cusco | Respondí: qué bonito\n\nConversación"
@@ -338,7 +346,8 @@ fn solo_el_streamer_puede_preguntar_por_los_recursos() {
         cpu_percent: 61,
         ..Default::default()
     };
-    let system = |event| prompt::build(&request(event, true), "Carlos", Some(&usage)).system;
+    let system =
+        |event| prompt::build(&request(event, true), "Carlos", &bots(), Some(&usage)).system;
     assert!(system(voice("¿cómo vamos de gasto?")).contains("42%"));
     assert!(!system(chat("¿cómo vamos de gasto?")).contains("Recursos"));
 }
@@ -365,4 +374,36 @@ async fn cargar_el_modelo_usa_el_mismo_contexto_que_responder() {
     assert_eq!(seen[0]["model"], seen[1]["model"]);
     assert_eq!(seen[0]["options"]["num_ctx"], seen[1]["options"]["num_ctx"]);
     assert_eq!(seen[0]["keep_alive"], seen[1]["keep_alive"]);
+}
+
+#[test]
+fn quita_los_nombres_que_el_modelo_copia_de_la_conversacion() {
+    let r = request(chat("hola"), false);
+    for (raw, clean) in [
+        ("Supongo que sí.", "Supongo que sí."),
+        ("Aria: Supongo que sí.", "Supongo que sí."),
+        ("[bot] **Pedro:** Claro", "Claro"),
+        ("[tú] Claro", "Claro"),
+        ("Pedro:\nClaro", "Claro"),
+        ("Claro\nAria: y yo también", "Claro"),
+        (
+            "Ojo: eso quema. Son las 10:30",
+            "Ojo: eso quema. Son las 10:30",
+        ),
+        ("Aria:", ""),
+    ] {
+        assert_eq!(
+            prompt::clean_reply(raw, &r, "Carlos", &bots()),
+            clean,
+            "{raw}"
+        );
+    }
+    let system = prompt::build(&r, "Carlos", &bots(), None).system;
+    let other = if r.bot.name == "Aria" {
+        "Pedro"
+    } else {
+        "Aria"
+    };
+    assert!(system.contains(&format!("Tú eres {}.", r.bot.name)));
+    assert!(system.contains(&format!("Los otros bots del stream son: {other}.")));
 }

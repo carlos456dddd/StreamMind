@@ -92,7 +92,12 @@ fn main() -> Result<(), anyhow::Error> {
         let delay = Duration::from_millis(1200);
         Arc::new(PlaceholderResponder { delay }) as Arc<dyn Responder>
     });
-    let hub = Arc::new(Hub::new(config.clone(), usage.subscribe(), placeholder));
+    let hub = Arc::new(Hub::new(
+        config.clone(),
+        bot_configs.iter().map(|c| c.bot.name.clone()).collect(),
+        usage.subscribe(),
+        placeholder,
+    ));
     let mut problems = Vec::new();
     if !demo && let Err(e) = hub.apply(&settings) {
         problems.push(format!("No se pudieron conectar los modelos: {e:#}"));

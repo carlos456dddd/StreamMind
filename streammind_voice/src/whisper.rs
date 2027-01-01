@@ -25,7 +25,7 @@ pub struct Whisper {
     program: PathBuf,
     model: PathBuf,
     language: String,
-    /// Los nombres de los bots, para que los escriba bien
+    /// Nombres y palabras del tema, para que los escriba bien
     hint: String,
 }
 
@@ -35,14 +35,14 @@ impl Whisper {
         models_dir: &Path,
         model: &str,
         language: &str,
-        names: &[String],
+        hint: &str,
     ) -> Result<Self, anyhow::Error> {
         let model = std::path::absolute(models_dir)?.join(format!("ggml-{model}.bin"));
         Ok(Self {
             program: find_program(program)?,
             model: find_file(model)?,
             language: language.to_string(),
-            hint: format!("{}.", names.join(", ")),
+            hint: hint.to_string(),
         })
     }
 
@@ -73,7 +73,9 @@ impl Whisper {
                 detail.lines().last().unwrap_or("sin detalles")
             );
         }
-        Ok(clean(&String::from_utf8_lossy(&output.stdout)))
+        // Con ruido, a veces repite la pista
+        let text = clean(&String::from_utf8_lossy(&output.stdout));
+        Ok(text.filter(|t| !self.hint.contains(t.trim_end_matches('.')) || t.len() < 25))
     }
 }
 

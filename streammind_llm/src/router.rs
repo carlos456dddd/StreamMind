@@ -55,6 +55,8 @@ struct Inner {
     local: Option<Ollama>,
     claude_for: Vec<Work>,
     streamer_name: String,
+    /// Nombres de todos los bots
+    bots: Vec<String>,
     /// Cuánto se espera al primero antes de pasar al otro
     first_attempt: Duration,
     usage: Option<watch::Receiver<Usage>>,
@@ -72,6 +74,7 @@ impl Router {
         local: Option<Ollama>,
         claude_for: Vec<Work>,
         streamer_name: String,
+        bots: Vec<String>,
         first_attempt: Duration,
         usage: Option<watch::Receiver<Usage>>,
     ) -> Result<Self, anyhow::Error> {
@@ -85,6 +88,7 @@ impl Router {
             local,
             claude_for,
             streamer_name,
+            bots,
             first_attempt,
             usage,
         })))
@@ -101,7 +105,7 @@ impl Responder for Router {
 impl Inner {
     async fn respond(&self, request: ReplyRequest) -> Result<Reply, anyhow::Error> {
         let usage = self.usage.as_ref().map(|u| *u.borrow());
-        let prompt = prompt::build(&request, &self.streamer_name, usage.as_ref());
+        let prompt = prompt::build(&request, &self.streamer_name, &self.bots, usage.as_ref());
         let mut order = if self.claude_for.contains(&Work::of(&request)) {
             vec![Provider::Claude, Provider::Local]
         } else {
@@ -124,7 +128,14 @@ impl Inner {
                 attempt.await
             };
             match result {
-                Ok(reply) => return Ok(reply),
+                Ok(mut reply) => {
+                    let (streamer, bots) = (&self.streamer_name, &self.bots);
+                    reply.text = prompt::clean_reply(&reply.text, &request, streamer, bots);
+                    if !reply.text.is_empty() {
+                        return Ok(reply);
+                    }
+                    errors.push("El modelo solo escribió un nombre".to_string());
+                }
                 Err(e @ LlmError::Refused(_)) => return Err(e.into()),
                 Err(e) => {
                     let name = if *provider == Provider::Claude {

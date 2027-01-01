@@ -393,6 +393,8 @@ async fn conserva_el_turno_mientras_habla_y_si_no_hay_voz_escribe() {
     sleep(Duration::from_secs(4)).await;
     assert!(!m.announce("otro").await);
     assert!(bus.try_recv().is_err());
+    let saying = m.get_all_statuses().await[0].saying.clone();
+    assert_eq!(saying.unwrap().text, "hola");
     sleep(Duration::from_secs(2)).await;
     assert!(
         matches!(bus.try_recv(), Ok(StreamEvent::BotMessage { content, .. }) if content == "hola")

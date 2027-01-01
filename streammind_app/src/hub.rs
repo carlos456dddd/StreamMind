@@ -26,6 +26,8 @@ use crate::settings::{Mysql, Settings};
 
 pub struct Hub {
     pub config: AppConfig,
+    /// Nombres de todos los bots
+    bots: Vec<String>,
     usage: watch::Receiver<Usage>,
     /// Es siempre el mismo: cambiar los ajustes no borra lo gastado
     budget: Budget,
@@ -44,12 +46,14 @@ impl Hub {
     /// Con `demo`, contesta ese modelo de prueba hasta que se llame a `apply`.
     pub fn new(
         config: AppConfig,
+        bots: Vec<String>,
         usage: watch::Receiver<Usage>,
         demo: Option<Arc<dyn Responder>>,
     ) -> Self {
         Self {
             budget: Budget::new(config.ai.max_session_usd),
             config,
+            bots,
             usage,
             current: Mutex::new(Current {
                 demo: demo.is_some(),
@@ -154,6 +158,7 @@ impl Hub {
             local,
             claude_for,
             self.config.stream.streamer_name.clone(),
+            self.bots.clone(),
             first_attempt,
             Some(self.usage.clone()),
         )?))
