@@ -25,6 +25,7 @@ use crate::{
     EngineConfig,
     bot::{actor::BotActor, responder::Responder},
     manager::turn_controller::TurnController,
+    memory::MemoryStore,
 };
 
 const CHANNEL_SIZE: usize = 256;
@@ -47,6 +48,7 @@ pub struct BotManager {
     observers: broadcast::Sender<StreamEvent>,
     turns: Arc<TurnController>,
     responder: Arc<dyn Responder>,
+    memory: Option<Arc<MemoryStore>>,
     config: EngineConfig,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -76,9 +78,16 @@ impl BotManager {
             observers,
             turns,
             responder,
+            memory: None,
             config,
             tasks: Mutex::new(vec![dispatcher]),
         }
+    }
+
+    /// Da memoria entre streams a los bots que se añadan después.
+    pub fn with_memory(mut self, memory: Arc<MemoryStore>) -> Self {
+        self.memory = Some(memory);
+        self
     }
 
     pub fn spawn_bot(&self, bot: Bot) -> Result<(), anyhow::Error> {
@@ -114,6 +123,7 @@ impl BotManager {
                 self.event_tx.clone(),
                 self.turns.clone(),
                 self.responder.clone(),
+                self.memory.clone(),
                 self.config.clone(),
             )
             .run(),
@@ -184,6 +194,22 @@ impl BotManager {
         .collect();
         statuses.sort_by(|a, b| a.bot_name.cmp(&b.bot_name));
         statuses
+    }
+
+    /// Hace que un bot libre diga un texto ya escrito. Devuelve false si ninguno podía.
+    pub async fn announce(&self, text: &str) -> bool {
+        let mut actors = senders(&self.actors);
+        actors.sort_by(|a, b| a.1.name.cmp(&b.1.name));
+        for (_, actor) in actors {
+            let (reply_tx, reply_rx) = oneshot::channel();
+            let say = BotCommand::Say(text.to_string(), reply_tx);
+            if actor.tx.send(say).await.is_ok()
+                && matches!(timeout(STATUS_TIMEOUT, reply_rx).await, Ok(Ok(true)))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Guarda en MySQL una muestra de las métricas de cada bot.

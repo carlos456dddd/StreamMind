@@ -55,6 +55,8 @@ pub enum BotCommand {
     /// Para editar la personalidad en vivo desde el panel
     UpdateStats(PersonalityStats),
     GetStatus(oneshot::Sender<BotStatus>),
+    /// Decir un texto ya escrito. Contesta si pudo, porque necesita el turno
+    Say(String, oneshot::Sender<bool>),
     Shutdown,
 }
 
@@ -71,6 +73,8 @@ pub struct BotStatus {
     pub responses_generated: u64,
     /// Por qué falló la última respuesta; se borra cuando una sale bien
     pub last_error: Option<String>,
+    /// Recuerdos guardados en MySQL, si se está usando
+    pub memories: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

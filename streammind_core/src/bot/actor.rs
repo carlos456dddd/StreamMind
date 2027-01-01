@@ -1,4 +1,4 @@
-use std::{future::pending, sync::Arc};
+use std::{future::pending, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, anyhow};
 use streammind_db::models::bots::Bot;
@@ -17,7 +17,11 @@ use crate::{
         responder::{Reply, ReplyRequest, Responder},
     },
     manager::turn_controller::TurnController,
+    memory::MemoryStore,
 };
+
+/// Si MySQL tarda más, se responde sin recuerdos.
+const RECALL_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Lo que el bot está haciendo ahora mismo. Va aparte del canal de comandos para
 /// que el bot siga contestando GetStatus mientras piensa o habla.
@@ -46,8 +50,11 @@ pub struct BotActor {
     event_tx: mpsc::Sender<StreamEvent>,
     turns: Arc<TurnController>,
     responder: Arc<dyn Responder>,
+    memory: Option<Arc<MemoryStore>>,
     config: EngineConfig,
     job: Option<Job>,
+    /// A qué se está respondiendo, y si nombraba a este bot
+    answering: Option<(StreamEvent, bool)>,
     counters: Counters,
     context: Context,
     last_error: Option<String>,
@@ -60,6 +67,7 @@ impl BotActor {
         event_tx: mpsc::Sender<StreamEvent>,
         turns: Arc<TurnController>,
         responder: Arc<dyn Responder>,
+        memory: Option<Arc<MemoryStore>>,
         config: EngineConfig,
     ) -> Self {
         Self {
@@ -69,8 +77,10 @@ impl BotActor {
             event_tx,
             turns,
             responder,
+            memory,
             config,
             job: None,
+            answering: None,
             counters: Counters::default(),
             last_error: None,
         }
@@ -84,6 +94,9 @@ impl BotActor {
                     Some(BotCommand::UpdateStats(stats)) => self.bot.personality_stats = stats,
                     Some(BotCommand::GetStatus(reply)) => {
                         let _ = reply.send(self.current_status());
+                    }
+                    Some(BotCommand::Say(text, reply)) => {
+                        let _ = reply.send(self.say(text));
                     }
                     Some(BotCommand::Shutdown) | None => break,
                 },
@@ -108,37 +121,65 @@ impl BotActor {
         }
 
         if self.job.is_some() {
-            return self.reject("ocupado con otra respuesta");
+            return self.reject(&event, "ocupado con otra respuesta");
         }
         if addressing == Addressing::Other {
-            return self.reject("le hablan a otro bot");
+            return self.reject(&event, "le hablan a otro bot");
         }
         if addressing != Addressing::Me && !self.should_respond(&event) {
-            return self.reject("no quiso responder (sociability)");
+            return self.reject(&event, "no quiso responder (sociability)");
         }
 
         let bot_to_bot = matches!(event, StreamEvent::BotMessage { .. });
         if let Err(reason) = self.turns.request_turn(&self.bot.id, bot_to_bot) {
-            return self.reject(reason.as_str());
+            return self.reject(&event, reason.as_str());
         }
 
         self.counters.accepted += 1;
         let responder = self.responder.clone();
-        let request = ReplyRequest {
+        let named = addressing == Addressing::Me;
+        self.answering = Some((event.clone(), named));
+        let memory = self.memory.clone();
+        let mut request = ReplyRequest {
             bot: self.bot.clone(),
             event,
-            named: addressing == Addressing::Me,
+            named,
             history,
             stream_info: self.context.stream_info().clone(),
+            memories: Vec::new(),
         };
         let limit = self.config.response_timeout;
         let mut task = JoinSet::new();
         task.spawn(async move {
+            if let Some(memory) = memory {
+                let recall = memory.recall(&request.bot, &request.event, &request.history);
+                let result = timeout(RECALL_TIMEOUT, recall).await;
+                match result.unwrap_or_else(|_| Err(anyhow!("MySQL tardó demasiado"))) {
+                    Ok(memories) => request.memories = memories,
+                    Err(e) => warn!(bot = %request.bot.name, "responde sin recuerdos: {e:#}"),
+                }
+            }
             timeout(limit, responder.respond(request))
                 .await
                 .context("se agotó el tiempo de respuesta")?
         });
         self.job = Some(Job::Thinking(task));
+    }
+
+    /// Dice un texto ya escrito, sin pasar por ningún modelo.
+    fn say(&mut self, text: String) -> bool {
+        if self.job.is_some() || self.turns.request_turn(&self.bot.id, false).is_err() {
+            return false;
+        }
+        self.answering = None;
+        self.job = Some(Job::Speaking {
+            until: Instant::now() + self.config.speaking_time,
+            reply: Reply {
+                text,
+                model: "aviso".to_string(),
+            },
+        });
+        true
     }
 
     /// Cuanto más sociable, más responde. Al streamer también por lealtad, porque
@@ -153,9 +194,24 @@ impl BotActor {
         rand::random::<f32>() < probability
     }
 
-    fn reject(&mut self, reason: &str) {
+    fn reject(&mut self, event: &StreamEvent, reason: &str) {
         self.counters.rejected += 1;
+        self.maybe_remember(event);
         info!(bot = %self.bot.name, reason, "mensaje rechazado");
+    }
+
+    /// Lo que dice el streamer se guarda aunque no se conteste, según `retention`.
+    /// Del chat solo se recuerda lo contestado: el resto es demasiado.
+    fn maybe_remember(&self, event: &StreamEvent) {
+        let (Some(memory), StreamEvent::StreamerVoice { content, .. }) = (&self.memory, event)
+        else {
+            return;
+        };
+        let retention = self.bot.personality_stats.retention.unwrap_or(0.8);
+        // Las frases de una o dos palabras no dicen nada que valga la pena recordar
+        if content.split_whitespace().count() > 2 && rand::random::<f32>() < retention {
+            memory.remember_heard(&self.bot, event);
+        }
     }
 
     async fn advance(&mut self, step: JobStep) {
@@ -170,10 +226,17 @@ impl BotActor {
             (JobStep::Thought(Err(e)), _) => {
                 warn!(bot = %self.bot.name, "no se pudo generar la respuesta: {e:#}");
                 self.last_error = Some(e.to_string());
+                if let Some((event, _)) = self.answering.take() {
+                    self.maybe_remember(&event);
+                }
                 self.turns.release_turn(&self.bot.id);
             }
             (JobStep::Spoke, Some(Job::Speaking { reply, .. })) => {
                 self.counters.responses += 1;
+                if let (Some(memory), Some((event, named))) = (&self.memory, self.answering.take())
+                {
+                    memory.remember_reply(&self.bot, &event, named, &reply.text);
+                }
                 // Primero se suelta el turno: si no, nadie podría contestar a este mensaje
                 self.turns.release_turn(&self.bot.id);
                 let message = StreamEvent::BotMessage {
@@ -207,6 +270,7 @@ impl BotActor {
             messages_rejected: self.counters.rejected,
             responses_generated: self.counters.responses,
             last_error: self.last_error.clone(),
+            memories: self.memory.as_ref().map(|m| m.count(&self.bot.id)),
         }
     }
 }

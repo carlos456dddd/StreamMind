@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, future::Future, pin::Pin, time::Duration};
 
-use streammind_db::models::bots::Bot;
+use streammind_db::models::{bot_memories::BotMemories, bots::Bot};
 use streammind_events::StreamEvent;
 
 /// Todo lo que hace falta para generar una respuesta.
@@ -14,6 +14,8 @@ pub struct ReplyRequest {
     /// La conversación anterior, de más antigua a más reciente, sin `event`
     pub history: Vec<StreamEvent>,
     pub stream_info: BTreeMap<String, String>,
+    /// Recuerdos de antes que tienen que ver con `event`, de más antiguo a más reciente
+    pub memories: Vec<BotMemories>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

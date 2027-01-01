@@ -564,7 +564,11 @@ Hace falta Rust 1.94.1 o posterior (`rustup update`). Desde la raíz del reposit
 
 - **Claude:** crea una clave en la [consola de Claude](https://platform.claude.com/) y ponla en un archivo `.env` en la raíz: `ANTHROPIC_API_KEY=...`. Git ignora ese archivo; no subas nunca la clave.
 - **Modelo local:** instala [Ollama](https://ollama.com) y descarga el modelo con `ollama pull llama3.2:3b`.
-- **Con MySQL:** hacen falta las migraciones aplicadas y estas variables: `DATABASE_URL`, `HOST_OLLAMA` (normalmente `http://localhost:11434`), `API_KEY`, `LIVE_CHAT_ID` y `CHANNEL_ID`.
+- **Con MySQL:** basta con tener el servidor encendido: la aplicación crea la base de datos y las tablas la primera vez. Hacen falta estas variables, que también pueden ir en `.env`: `DATABASE_URL` (como `mysql://usuario:clave@localhost:3306/streammind`), `HOST_OLLAMA` (normalmente `http://localhost:11434`), `API_KEY`, `LIVE_CHAT_ID` y `CHANNEL_ID`. Las tres últimas son de YouTube y todavía no se usan, así que sirve cualquier texto.
+
+Con MySQL los bots recuerdan de un stream a otro. Cada bot guarda los mensajes que contesta y, según su `retention`, lo que dice el streamer. Al responder recibe entre 2 y 6 recuerdos: los que más palabras comparten con el mensaje, con preferencia por quien habla y por lo más reciente. Los elige el programa, sin usar ningún modelo.
+
+Los bots avisan cuando se ha gastado el 80% del presupuesto de Claude, cuando se acaba y cuando la PC lleva 30 segundos por encima del 90% de procesador o memoria. Solo conocen esos porcentajes, y solo los comentan con el streamer. Se apaga con `usage_alerts = false`.
 
 La sección `[ai]` de `streammind_config/config/default.toml` decide qué responde Claude, qué responde el modelo local y cuánto se puede gastar como máximo cada vez que se abre la aplicación.
 

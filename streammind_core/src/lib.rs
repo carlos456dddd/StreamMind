@@ -1,5 +1,6 @@
 pub mod bot;
 pub mod manager;
+pub mod memory;
 
 use std::time::Duration;
 

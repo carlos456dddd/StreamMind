@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use anyhow::{anyhow, bail};
 use streammind_core::bot::responder::{Reply, ReplyRequest, Responder, ResponseFuture};
 use streammind_events::StreamEvent;
-use tokio::time::timeout;
+use tokio::{sync::watch, time::timeout};
 use tracing::warn;
 
 use crate::{
@@ -11,6 +11,7 @@ use crate::{
     claude::Claude,
     ollama::Ollama,
     prompt::{self, Prompt},
+    usage::Usage,
 };
 
 /// Tipos de respuesta que se pueden asignar a Claude o al modelo local.
@@ -50,6 +51,7 @@ struct Inner {
     streamer_name: String,
     /// Cuánto se espera al primero antes de pasar al otro
     first_attempt: Duration,
+    usage: Option<watch::Receiver<Usage>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -65,6 +67,7 @@ impl Router {
         claude_for: Vec<Work>,
         streamer_name: String,
         first_attempt: Duration,
+        usage: Option<watch::Receiver<Usage>>,
     ) -> Result<Self, anyhow::Error> {
         if claude.is_none() && local.is_none() {
             bail!(
@@ -77,6 +80,7 @@ impl Router {
             claude_for,
             streamer_name,
             first_attempt,
+            usage,
         })))
     }
 }
@@ -90,7 +94,8 @@ impl Responder for Router {
 
 impl Inner {
     async fn respond(&self, request: ReplyRequest) -> Result<Reply, anyhow::Error> {
-        let prompt = prompt::build(&request, &self.streamer_name);
+        let usage = self.usage.as_ref().map(|u| *u.borrow());
+        let prompt = prompt::build(&request, &self.streamer_name, usage.as_ref());
         let mut order = if self.claude_for.contains(&Work::of(&request)) {
             vec![Provider::Claude, Provider::Local]
         } else {

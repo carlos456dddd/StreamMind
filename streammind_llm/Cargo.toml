@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 anthropic = {workspace = true}
 anyhow = {workspace = true}
+chrono = {workspace = true}
 reqwest = {workspace = true}
 serde = {workspace = true}
 serde_json = {workspace = true}
@@ -18,4 +19,3 @@ streammind_events = {path = "../streammind_events"}
 
 [dev-dependencies]
 anthropic = {workspace = true, features = ["test-util"]}
-chrono = {workspace = true}

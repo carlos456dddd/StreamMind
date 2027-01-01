@@ -27,6 +27,7 @@ claude_model         = "claude-haiku-5-5"  # o claude-sonnet-5-6, claude-opus-5-
 #   "chat" el resto del chat, "bots" la charla entre bots
 claude_for           = ["streamer", "mentions"]
 max_session_usd      = 0.10                # Tope de gasto cada vez que abres la aplicación
+usage_alerts         = true                # Los bots avisan del gasto y de la carga de la PC
 
 
 [ollama]

@@ -12,6 +12,7 @@ rand = {workspace = true}
 sqlx = {workspace = true}
 tokio = {workspace = true}
 tracing = {workspace = true}
+uuid = {workspace = true}
 streammind_db = {path = "../streammind_db"}
 streammind_events = {path = "../streammind_events"}
 

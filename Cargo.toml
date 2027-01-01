@@ -29,3 +29,4 @@ eframe = { version = "0.33", default-features = false, features = ["default_font
 anthropic = "0.5"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 serde_json = "1"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }

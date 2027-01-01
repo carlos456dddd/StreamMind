@@ -8,11 +8,11 @@ use chrono::{Local, Utc};
 use eframe::egui::{self, Align, Color32, Layout, RichText};
 use streammind_core::manager::bot_manager::BotManager;
 use streammind_events::{BotState, BotStatus, StreamEvent};
-use streammind_llm::budget::Budget;
+use streammind_llm::{budget::Budget, usage::Usage};
 use tokio::{
     sync::{
         broadcast::{self, error::TryRecvError},
-        mpsc,
+        mpsc, watch,
     },
     time::{Instant, MissedTickBehavior, interval},
 };
@@ -29,9 +29,10 @@ const RED: Color32 = Color32::from_rgb(210, 80, 80);
 type Statuses = Arc<Mutex<Vec<BotStatus>>>;
 
 /// Consulta el estado de los bots en segundo plano para que la ventana nunca espere al motor.
+/// Si recibe una base de datos y el id de la sesión, guarda también las métricas.
 pub fn spawn_status_updates(
     manager: Arc<BotManager>,
-    pool: Option<sqlx::MySqlPool>,
+    pool: Option<(sqlx::MySqlPool, String)>,
     ctx: egui::Context,
 ) -> Statuses {
     let statuses = Statuses::default();
@@ -46,11 +47,11 @@ pub fn spawn_status_updates(
             *shared.lock().unwrap_or_else(PoisonError::into_inner) = new;
             ctx.request_repaint();
 
-            if let Some(pool) = &pool
+            if let Some((pool, session)) = &pool
                 && last_save.elapsed() >= SAVE_METRICS_EVERY
             {
                 last_save = Instant::now();
-                if let Err(e) = manager.save_metrics(pool, None).await {
+                if let Err(e) = manager.save_metrics(pool, Some(session)).await {
                     tracing::warn!("no se guardaron las métricas: {e:#}");
                 }
             }
@@ -77,6 +78,7 @@ pub struct Panel {
     as_streamer: bool,
     storage: &'static str,
     budget: Option<Budget>,
+    usage: watch::Receiver<Usage>,
     error: Option<String>,
 }
 
@@ -86,6 +88,7 @@ impl Panel {
         statuses: Statuses,
         storage: &'static str,
         budget: Option<Budget>,
+        usage: watch::Receiver<Usage>,
     ) -> Self {
         Self {
             events: manager.event_sender(),
@@ -96,6 +99,7 @@ impl Panel {
             as_streamer: true,
             storage,
             budget,
+            usage,
             error: None,
         }
     }
@@ -178,6 +182,12 @@ impl Panel {
             ui.heading("StreamMind");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.weak(self.storage);
+                ui.separator();
+                let usage = *self.usage.borrow();
+                ui.weak(format!(
+                    "PC: procesador {}%, memoria {}%",
+                    usage.cpu_percent, usage.memory_percent
+                ));
                 if let Some(budget) = &self.budget {
                     ui.separator();
                     let (spent, limit) = (budget.spent(), budget.limit());
@@ -217,6 +227,9 @@ impl Panel {
                         "Mensajes: {} recibidos, {} ignorados",
                         s.messages_received, s.messages_rejected
                     ));
+                    if let Some(memories) = s.memories {
+                        ui.weak(format!("Recuerdos: {memories}"));
+                    }
                     if let Some(error) = &s.last_error {
                         ui.colored_label(RED, format!("No pudo responder.\n{error}"));
                     }

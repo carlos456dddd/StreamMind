@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO stream_sessions (id, stream_title, started_at) VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "80dfb6521693b1af9b630adef535c84993504a2802c5d2c6b417899d04dfad8e"
+}

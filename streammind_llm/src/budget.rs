@@ -1,10 +1,14 @@
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// Gasto de Claude en esta sesión, en dólares, con un tope que no se supera.
 #[derive(Clone)]
 pub struct Budget {
     spent: Arc<Mutex<f64>>,
     limit: f64,
+    exhausted: Arc<AtomicBool>,
 }
 
 impl Budget {
@@ -12,6 +16,7 @@ impl Budget {
         Self {
             spent: Arc::default(),
             limit,
+            exhausted: Arc::default(),
         }
     }
 
@@ -23,12 +28,18 @@ impl Budget {
         *self.spent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Si ya se rechazó alguna petición por falta de presupuesto.
+    pub fn exhausted(&self) -> bool {
+        self.exhausted.load(Ordering::Relaxed)
+    }
+
     /// Aparta lo máximo que puede costar una petición. Devuelve false si no cabe.
     /// Si luego no se llama a `settle`, por ejemplo porque se agotó el tiempo, se
     /// da por gastado: no se sabe si se cobró.
     pub fn reserve(&self, worst_case: f64) -> bool {
         let mut spent = self.spent.lock().unwrap_or_else(PoisonError::into_inner);
         if *spent + worst_case > self.limit {
+            self.exhausted.store(true, Ordering::Relaxed);
             return false;
         }
         *spent += worst_case;
@@ -50,7 +61,9 @@ mod tests {
     fn no_deja_pasar_del_tope() {
         let budget = Budget::new(1.0);
         assert!(budget.reserve(0.6));
+        assert!(!budget.exhausted());
         assert!(!budget.reserve(0.6));
+        assert!(budget.exhausted());
         budget.settle(0.6, 0.1);
         assert!(budget.reserve(0.6));
         assert!((budget.spent() - 0.7).abs() < 1e-9);

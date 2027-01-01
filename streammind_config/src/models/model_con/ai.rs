@@ -10,6 +10,8 @@ pub struct AiConfig {
     pub claude_for: Vec<ClaudeWork>,
     /// Tope de gasto de Claude, en dólares, cada vez que se abre la aplicación
     pub max_session_usd: f64,
+    /// Los bots avisan del gasto y de la carga de la PC
+    pub usage_alerts: bool,
 }
 
 #[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq)]

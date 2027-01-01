@@ -4,12 +4,14 @@
 //! - `--sin-mysql` usa los modelos, pero no guarda nada.
 //! - `--demo` contesta con textos de prueba: no necesita MySQL, claves ni modelos.
 
+mod monitor;
 mod panel;
 
 use std::{env, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, anyhow};
 use eframe::egui;
+use monitor::spawn_monitor;
 use panel::{Panel, spawn_status_updates};
 use streammind_config::{
     loader::{load_all_bot_configs, load_app_config, read_app_config},
@@ -24,15 +26,27 @@ use streammind_core::{
     EngineConfig,
     bot::responder::{PlaceholderResponder, Responder},
     manager::bot_manager::BotManager,
+    memory::MemoryStore,
 };
-use streammind_db::{models::bots::Bot, pool::create_pool};
+use streammind_db::{
+    models::bots::Bot,
+    pool::{create_pool, prepare_database},
+};
 use streammind_events::StreamEvent;
 use streammind_llm::{
     budget::Budget,
     claude::Claude,
     ollama::{Ollama, OllamaOptions},
     router::{Router, Work},
+    usage::Usage,
 };
+use tokio::sync::watch;
+
+#[derive(Clone)]
+struct Database {
+    pool: sqlx::MySqlPool,
+    memory: Arc<MemoryStore>,
+}
 
 struct Setup {
     config: AppConfig,
@@ -40,7 +54,8 @@ struct Setup {
     responder: Arc<dyn Responder>,
     /// Solo si Claude está activo
     budget: Option<Budget>,
-    pool: Option<sqlx::MySqlPool>,
+    usage: watch::Sender<Usage>,
+    db: Option<Database>,
     demo: bool,
 }
 
@@ -87,7 +102,11 @@ fn main() -> Result<(), anyhow::Error> {
         broadcast_bot_messages: limits.broadcast_bot_messages,
         speaking_time: Duration::from_millis(1200),
     };
-    let manager = Arc::new(BotManager::new(engine, setup.responder));
+    let mut manager = BotManager::new(engine, setup.responder);
+    if let Some(db) = &setup.db {
+        manager = manager.with_memory(db.memory.clone());
+    }
+    let manager = Arc::new(manager);
     for bot in setup.bots {
         manager.spawn_bot(bot)?;
     }
@@ -108,10 +127,12 @@ fn main() -> Result<(), anyhow::Error> {
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()
     };
-    let (app_manager, pool, budget, demo) = (
+    let (app_manager, db, budget, usage, alerts, demo) = (
         manager.clone(),
-        setup.pool.clone(),
+        setup.db.clone(),
         setup.budget,
+        setup.usage,
+        config.ai.usage_alerts,
         setup.demo,
     );
     let result = eframe::run_native(
@@ -119,13 +140,21 @@ fn main() -> Result<(), anyhow::Error> {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_theme(theme);
-            let storage = match (demo, pool.is_some()) {
+            let storage = match (demo, db.is_some()) {
                 (true, _) => "Modo demo: respuestas de prueba",
                 (false, false) => "Sin MySQL: no se guarda nada",
                 (false, true) => "Conectado a MySQL",
             };
+            let pool = db.map(|db| (db.pool, db.memory.session_id().to_string()));
             let statuses = spawn_status_updates(app_manager.clone(), pool, cc.egui_ctx.clone());
-            let panel = Panel::new(&app_manager, statuses, storage, budget);
+            let panel = Panel::new(
+                &app_manager,
+                statuses,
+                storage,
+                budget.clone(),
+                usage.subscribe(),
+            );
+            spawn_monitor(app_manager.clone(), budget, usage, alerts);
             // Después de crear el panel, para que también lo muestre
             for (key, value) in [
                 ("título", config.stream.stream_title.clone()),
@@ -143,14 +172,19 @@ fn main() -> Result<(), anyhow::Error> {
 
     // Al cerrar la ventana: guardar lo último y esperar a que terminen los bots
     runtime.block_on(async {
-        if let Some(pool) = &setup.pool
-            && let Err(e) = manager.save_metrics(pool, None).await
+        if let Some(db) = &setup.db
+            && let Err(e) = manager
+                .save_metrics(&db.pool, Some(db.memory.session_id()))
+                .await
         {
             tracing::warn!("no se guardaron las últimas métricas: {e:#}");
         }
         manager.shutdown().await;
-        if let Some(pool) = setup.pool {
-            pool.close().await;
+        if let Some(db) = setup.db {
+            if let Err(e) = db.memory.finish().await {
+                tracing::warn!("no se cerró bien la sesión: {e:#}");
+            }
+            db.pool.close().await;
         }
     });
     result.map_err(|e| anyhow!("no se pudo abrir la ventana: {e}"))
@@ -159,6 +193,7 @@ fn main() -> Result<(), anyhow::Error> {
 fn setup_without_db(demo: bool) -> Result<Setup, anyhow::Error> {
     let config = read_app_config()?;
     let bots = load_all_bot_configs(Path::new(&config.bot_manager.bots_config_dir))?;
+    let usage = watch::Sender::default();
     let (responder, budget): (Arc<dyn Responder>, _) = if demo {
         let delay = Duration::from_millis(1200);
         (Arc::new(PlaceholderResponder { delay }), None)
@@ -167,38 +202,50 @@ fn setup_without_db(demo: bool) -> Result<Setup, anyhow::Error> {
             .ai
             .validate()
             .map_err(|e| anyhow!("configuración inválida en [ai]: {e:?}"))?;
-        models(&config)?
+        models(&config, usage.subscribe())?
     };
     Ok(Setup {
         bots: bots.iter().map(new_bot_from_config).collect(),
         config,
         responder,
         budget,
-        pool: None,
+        usage,
+        db: None,
         demo,
     })
 }
 
 async fn full_setup() -> Result<Setup, anyhow::Error> {
     let config = load_app_config().map_err(|e| anyhow!("configuración inválida: {e:?}"))?;
-    let (responder, budget) = models(&config)?;
+    let usage = watch::Sender::default();
+    let (responder, budget) = models(&config, usage.subscribe())?;
+    if config.database.run_migrations {
+        prepare_database()
+            .await
+            .context("si las tablas ya existen, pon run_migrations = false en default.toml")?;
+    }
     let pool = create_pool().await?;
     let bot_configs = load_all_bot_configs(Path::new(&config.bot_manager.bots_config_dir))?;
     let bots = sync_bots_to_db(&pool, &bot_configs)
         .await
         .map_err(|e| anyhow!("no se pudieron sincronizar los bots: {e:?}"))?;
+    let memory = Arc::new(MemoryStore::open(pool.clone(), &config.stream.stream_title).await?);
     Ok(Setup {
         config,
         bots,
         responder,
         budget,
-        pool: Some(pool),
+        usage,
+        db: Some(Database { pool, memory }),
         demo: false,
     })
 }
 
 /// Prepara Claude y Ollama según la sección `[ai]`.
-fn models(config: &AppConfig) -> Result<(Arc<dyn Responder>, Option<Budget>), anyhow::Error> {
+fn models(
+    config: &AppConfig,
+    usage: watch::Receiver<Usage>,
+) -> Result<(Arc<dyn Responder>, Option<Budget>), anyhow::Error> {
     let ai = &config.ai;
     let claude = match ai.use_claude.then(anthropic::Client::from_env) {
         Some(Ok(client)) => {
@@ -248,6 +295,7 @@ fn models(config: &AppConfig) -> Result<(Arc<dyn Responder>, Option<Budget>), an
         claude_for,
         config.stream.streamer_name.clone(),
         first_attempt,
+        Some(usage),
     )?;
     Ok((Arc::new(router), budget))
 }

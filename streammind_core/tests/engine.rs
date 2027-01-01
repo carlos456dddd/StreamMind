@@ -345,3 +345,20 @@ async fn un_bot_leal_acompana_al_streamer_aunque_sea_poco_sociable() {
     assert_eq!(m.get_all_statuses().await[0].responses_generated, 1);
     m.shutdown().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn un_aviso_lo_dice_un_solo_bot_y_respeta_el_turno() {
+    let m = manager(EngineConfig::default(), 2, 0.0);
+    let mut bus = m.subscribe();
+    assert!(m.announce("Aviso: prueba").await);
+    // El primero tiene el turno hasta que termine de hablar
+    assert!(!m.announce("Aviso: otro").await);
+    sleep(Duration::from_secs(5)).await;
+
+    let StreamEvent::BotMessage { content, .. } = bus.try_recv().unwrap() else {
+        panic!("se esperaba un mensaje de un bot");
+    };
+    assert_eq!(content, "Aviso: prueba");
+    assert!(bus.try_recv().is_err());
+    m.shutdown().await;
+}

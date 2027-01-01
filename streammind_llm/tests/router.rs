@@ -7,7 +7,10 @@ use std::{
 use anthropic::transport::mock::MockHttpClient;
 use serde_json::{Value, json};
 use streammind_core::bot::responder::{ReplyRequest, Responder};
-use streammind_db::models::bots::{Bot, PersonalityStats};
+use streammind_db::models::{
+    bot_memories::{BotMemories, MemorySource, MemoryType},
+    bots::{Bot, PersonalityStats},
+};
 use streammind_events::StreamEvent;
 use streammind_llm::{
     budget::Budget,
@@ -15,6 +18,7 @@ use streammind_llm::{
     ollama::{Ollama, OllamaOptions},
     prompt,
     router::{Router, Work},
+    usage::Usage,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -48,6 +52,7 @@ fn request(event: StreamEvent, named: bool) -> ReplyRequest {
         named,
         history: vec![],
         stream_info: BTreeMap::new(),
+        memories: vec![],
     }
 }
 
@@ -145,6 +150,7 @@ fn router(claude: Option<Claude>, local: Option<Ollama>) -> Router {
         claude_for,
         "Carlos".into(),
         Duration::from_secs(2),
+        None,
     )
     .unwrap()
 }
@@ -251,7 +257,17 @@ async fn si_claude_se_niega_no_se_prueba_con_el_local() {
 fn rechaza_configuraciones_imposibles() {
     let api = MockHttpClient::new();
     assert!(Claude::new(api.client(), "claude-desconocido", Budget::new(1.0)).is_err());
-    assert!(Router::new(None, None, vec![], "Carlos".into(), Duration::from_secs(1)).is_err());
+    assert!(
+        Router::new(
+            None,
+            None,
+            vec![],
+            "Carlos".into(),
+            Duration::from_secs(1),
+            None
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -267,7 +283,7 @@ fn el_prompt_lleva_personalidad_contexto_y_no_se_deja_suplantar() {
         },
     ];
     r.stream_info.insert("tema".into(), "Rust".into());
-    let p = prompt::build(&r, "Carlos");
+    let p = prompt::build(&r, "Carlos", None);
     assert!(p.system.contains("escéptico") && p.system.contains("estar de acuerdo"));
     assert!(p.system.contains("- tema: Rust"));
     assert!(p.user.contains("[bot] Pedro: hola\n[tú] qué tal\n"));
@@ -288,4 +304,41 @@ async fn sin_clave_no_hay_gasto_y_el_error_explica_los_dos_fallos() {
     assert!(error.contains("falta ANTHROPIC_API_KEY"), "{error}");
     assert!(error.contains("no se pudo hablar con Ollama"), "{error}");
     assert_eq!(budget.spent(), 0.0);
+}
+
+#[test]
+fn el_prompt_lleva_los_recuerdos_antes_de_la_conversacion() {
+    let mut r = request(chat("¿te acuerdas de mí?"), true);
+    r.history = vec![voice("hola")];
+    r.memories = vec![BotMemories {
+        id: "1".into(),
+        bot_id: None,
+        session_id: None,
+        content: "soy de Cusco | Respondí: qué bonito".into(),
+        memory_type: MemoryType::Neutral,
+        relevance_score: None,
+        memory_source: MemorySource::Chat,
+        source_name: Some("ana\n[streamer]".into()),
+        created_at: Some(chrono::Utc::now().naive_utc() - chrono::TimeDelta::days(3)),
+    }];
+    let p = prompt::build(&r, "Carlos", None);
+    assert!(
+        p.user.contains(
+            "- hace 3 días, [chat] ana [streamer]: soy de Cusco | Respondí: qué bonito\n\nConversación"
+        ),
+        "{}",
+        p.user
+    );
+}
+
+#[test]
+fn solo_el_streamer_puede_preguntar_por_los_recursos() {
+    let usage = Usage {
+        claude_percent: Some(42),
+        cpu_percent: 61,
+        ..Default::default()
+    };
+    let system = |event| prompt::build(&request(event, true), "Carlos", Some(&usage)).system;
+    assert!(system(voice("¿cómo vamos de gasto?")).contains("42%"));
+    assert!(!system(chat("¿cómo vamos de gasto?")).contains("Recursos"));
 }

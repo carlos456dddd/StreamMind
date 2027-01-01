@@ -5,6 +5,7 @@ pub mod claude;
 pub mod ollama;
 pub mod prompt;
 pub mod router;
+pub mod usage;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LlmError {
