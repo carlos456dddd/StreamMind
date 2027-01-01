@@ -23,7 +23,7 @@ use tracing::{error, warn};
 
 use crate::{
     EngineConfig,
-    bot::{actor::BotActor, responder::Responder},
+    bot::{actor::BotActor, responder::Responder, speaker::Speaker},
     manager::turn_controller::TurnController,
     memory::MemoryStore,
 };
@@ -49,6 +49,7 @@ pub struct BotManager {
     turns: Arc<TurnController>,
     responder: Arc<dyn Responder>,
     memory: Option<Arc<MemoryStore>>,
+    speaker: Option<Arc<dyn Speaker>>,
     config: EngineConfig,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -79,6 +80,7 @@ impl BotManager {
             turns,
             responder,
             memory: None,
+            speaker: None,
             config,
             tasks: Mutex::new(vec![dispatcher]),
         }
@@ -87,6 +89,12 @@ impl BotManager {
     /// Da memoria entre streams a los bots que se añadan después.
     pub fn with_memory(mut self, memory: Arc<MemoryStore>) -> Self {
         self.memory = Some(memory);
+        self
+    }
+
+    /// Da voz a los bots que se añadan después.
+    pub fn with_speaker(mut self, speaker: Arc<dyn Speaker>) -> Self {
+        self.speaker = Some(speaker);
         self
     }
 
@@ -124,6 +132,7 @@ impl BotManager {
                 self.turns.clone(),
                 self.responder.clone(),
                 self.memory.clone(),
+                self.speaker.clone(),
                 self.config.clone(),
             )
             .run(),

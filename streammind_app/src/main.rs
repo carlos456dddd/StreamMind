@@ -6,6 +6,7 @@
 
 mod monitor;
 mod panel;
+mod voice;
 
 use std::{env, path::Path, sync::Arc, time::Duration};
 
@@ -41,6 +42,7 @@ use streammind_llm::{
     usage::Usage,
 };
 use tokio::sync::watch;
+use voice::Voice;
 
 #[derive(Clone)]
 struct Database {
@@ -101,8 +103,13 @@ fn main() -> Result<(), anyhow::Error> {
         response_timeout: Duration::from_millis(limits.response_timeout_ms.into()),
         broadcast_bot_messages: limits.broadcast_bot_messages,
         speaking_time: Duration::from_millis(1200),
+        speech_timeout: Duration::from_millis(config.tts.audio_queue_timeout_ms.into()),
     };
+    let mut voice = Voice::new(&config, &setup.bots);
     let mut manager = BotManager::new(engine, setup.responder);
+    if let Some(speaker) = voice.speaker.take() {
+        manager = manager.with_speaker(speaker);
+    }
     if let Some(db) = &setup.db {
         manager = manager.with_memory(db.memory.clone());
     }
@@ -135,6 +142,7 @@ fn main() -> Result<(), anyhow::Error> {
         config.ai.usage_alerts,
         setup.demo,
     );
+    let mic = voice.listen(&config, &manager);
     let result = eframe::run_native(
         "StreamMind",
         options,
@@ -153,6 +161,8 @@ fn main() -> Result<(), anyhow::Error> {
                 storage,
                 budget.clone(),
                 usage.subscribe(),
+                mic,
+                voice.problems,
             );
             spawn_monitor(app_manager.clone(), budget, usage, alerts);
             // Después de crear el panel, para que también lo muestre
@@ -226,9 +236,15 @@ async fn full_setup() -> Result<Setup, anyhow::Error> {
     }
     let pool = create_pool().await?;
     let bot_configs = load_all_bot_configs(Path::new(&config.bot_manager.bots_config_dir))?;
-    let bots = sync_bots_to_db(&pool, &bot_configs)
+    let mut bots = sync_bots_to_db(&pool, &bot_configs)
         .await
         .map_err(|e| anyhow!("no se pudieron sincronizar los bots: {e:?}"))?;
+    // La sincronización no actualiza la voz de los bots que ya existían
+    for bot in &mut bots {
+        if let Some(c) = bot_configs.iter().find(|c| c.bot.name == bot.name) {
+            bot.voice_id = Some(c.bot.voice_id.clone());
+        }
+    }
     let memory = Arc::new(MemoryStore::open(pool.clone(), &config.stream.stream_title).await?);
     Ok(Setup {
         config,

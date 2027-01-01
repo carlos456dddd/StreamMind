@@ -49,17 +49,22 @@ ignore_bots          = true
 
 
 
+# Voz. Los programas se descargan con scripts/instalar-voz.ps1
 [tts]
+enabled              = true
 engine               = "piper"
-piper_binary         = "/src/models"     
-piper_models_dir     = "/src/models/model_con"            
+piper_binary         = "../voz/piper/piper"
+piper_models_dir     = "../voz/voces"
 elevenlabs_api_key   = ""                          
 audio_output_device  = "default"                   
 audio_queue_timeout_ms = 30000                     
 
 [stt]
 enabled              = true
-whisper_model        = "base"
+whisper_model        = "base"           # tiny, base, small, medium o large: más grande entiende mejor y carga más
+whisper_binary       = "../voz/whisper/whisper-cli"
+whisper_models_dir   = "../voz/whisper"
+listen_while_speaking = false           # true solo con auriculares, o los bots se oirán a sí mismos
 language             = "es"            
 silence_threshold_ms = 1200            
 min_speech_ms        = 300             

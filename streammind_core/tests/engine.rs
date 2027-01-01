@@ -8,7 +8,10 @@ use std::{
 
 use streammind_core::{
     EngineConfig,
-    bot::responder::{PlaceholderResponder, Reply, ReplyRequest, Responder, ResponseFuture},
+    bot::{
+        responder::{PlaceholderResponder, Reply, ReplyRequest, Responder, ResponseFuture},
+        speaker::{Speaker, SpeechFuture},
+    },
     manager::bot_manager::BotManager,
 };
 use streammind_db::models::bots::{Bot, PersonalityStats};
@@ -360,5 +363,48 @@ async fn un_aviso_lo_dice_un_solo_bot_y_respeta_el_turno() {
     };
     assert_eq!(content, "Aviso: prueba");
     assert!(bus.try_recv().is_err());
+    m.shutdown().await;
+}
+
+/// Falla con el texto "mudo"; con lo demás tarda 5 segundos en hablar.
+struct TestSpeaker;
+
+impl Speaker for TestSpeaker {
+    fn speak(&self, text: String, _voice: Option<String>) -> SpeechFuture {
+        Box::pin(async move {
+            if text == "mudo" {
+                anyhow::bail!("no hay altavoz");
+            }
+            sleep(Duration::from_secs(5)).await;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn conserva_el_turno_mientras_habla_y_si_no_hay_voz_escribe() {
+    let m = BotManager::new(EngineConfig::default(), Arc::new(Faulty))
+        .with_speaker(Arc::new(TestSpeaker));
+    m.spawn_bot(bot(0, 0.0)).unwrap();
+    m.spawn_bot(bot(1, 0.0)).unwrap();
+    let mut bus = m.subscribe();
+
+    assert!(m.announce("hola").await);
+    sleep(Duration::from_secs(4)).await;
+    assert!(!m.announce("otro").await);
+    assert!(bus.try_recv().is_err());
+    sleep(Duration::from_secs(2)).await;
+    assert!(
+        matches!(bus.try_recv(), Ok(StreamEvent::BotMessage { content, .. }) if content == "hola")
+    );
+
+    sleep(Duration::from_secs(5)).await;
+    assert!(m.announce("mudo").await);
+    sleep(Duration::from_millis(100)).await;
+    assert!(
+        matches!(bus.try_recv(), Ok(StreamEvent::BotMessage { content, .. }) if content == "mudo")
+    );
+    let error = m.get_all_statuses().await[0].last_error.clone().unwrap();
+    assert!(error.contains("no hay altavoz"), "{error}");
     m.shutdown().await;
 }

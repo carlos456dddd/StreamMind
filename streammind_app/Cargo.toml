@@ -19,3 +19,4 @@ streammind_core = {path = "../streammind_core"}
 streammind_db = {path = "../streammind_db"}
 streammind_llm = {path = "../streammind_llm"}
 streammind_events = {path = "../streammind_events"}
+streammind_voice = {path = "../streammind_voice"}

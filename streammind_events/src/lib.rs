@@ -71,7 +71,7 @@ pub struct BotStatus {
     pub messages_accepted: u64,
     pub messages_rejected: u64,
     pub responses_generated: u64,
-    /// Por qué falló la última respuesta; se borra cuando una sale bien
+    /// Qué falló en la última respuesta; se borra cuando una sale bien
     pub last_error: Option<String>,
     /// Recuerdos guardados en MySQL, si se está usando
     pub memories: Option<u64>,

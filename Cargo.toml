@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = [ "streammind_config","streammind_db","streammind_events","streammind_core","streammind_llm","streammind_app"]
+members = [ "streammind_config","streammind_db","streammind_events","streammind_core","streammind_llm","streammind_voice","streammind_app"]
 
 [dependencies]
 streammind_db = {path = "streammind_db"}
@@ -29,4 +29,6 @@ eframe = { version = "0.33", default-features = false, features = ["default_font
 anthropic = "0.5"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 serde_json = "1"
+hound = "3.5"
+rodio = { version = "0.23", default-features = false, features = ["playback", "recording", "wav"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

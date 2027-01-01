@@ -2,7 +2,7 @@
 [bot]
 name = "Aria"
 model_name = "llama3.2:3b"
-voice_id = "es_ES-sharvard-medium"   # ID de voz Piper
+voice_id = "es_ES-sharvard-medium#1" # ID de voz Piper; #1 es la voz de mujer
 max_ctx_tokens = 4096
  
 [personality]

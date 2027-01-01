@@ -6,7 +6,7 @@ use streammind_events::{Addressing, BotCommand, BotState, BotStatus, StreamEvent
 use tokio::{
     sync::mpsc,
     task::JoinSet,
-    time::{Instant, sleep_until, timeout},
+    time::{sleep, timeout},
 };
 use tracing::{debug, info, warn};
 
@@ -15,6 +15,7 @@ use crate::{
     bot::{
         context::Context,
         responder::{Reply, ReplyRequest, Responder},
+        speaker::Speaker,
     },
     manager::turn_controller::TurnController,
     memory::MemoryStore,
@@ -28,12 +29,15 @@ const RECALL_TIMEOUT: Duration = Duration::from_secs(1);
 enum Job {
     // JoinSet con una sola tarea: si el bot termina, la tarea se cancela sola
     Thinking(JoinSet<Result<Reply, anyhow::Error>>),
-    Speaking { until: Instant, reply: Reply },
+    Speaking {
+        speech: JoinSet<Result<(), anyhow::Error>>,
+        reply: Reply,
+    },
 }
 
 enum JobStep {
     Thought(Result<Reply, anyhow::Error>),
-    Spoke,
+    Spoke(Result<(), anyhow::Error>),
 }
 
 #[derive(Default)]
@@ -51,6 +55,7 @@ pub struct BotActor {
     turns: Arc<TurnController>,
     responder: Arc<dyn Responder>,
     memory: Option<Arc<MemoryStore>>,
+    speaker: Option<Arc<dyn Speaker>>,
     config: EngineConfig,
     job: Option<Job>,
     /// A qué se está respondiendo, y si nombraba a este bot
@@ -68,6 +73,7 @@ impl BotActor {
         turns: Arc<TurnController>,
         responder: Arc<dyn Responder>,
         memory: Option<Arc<MemoryStore>>,
+        speaker: Option<Arc<dyn Speaker>>,
         config: EngineConfig,
     ) -> Self {
         Self {
@@ -78,6 +84,7 @@ impl BotActor {
             turns,
             responder,
             memory,
+            speaker,
             config,
             job: None,
             answering: None,
@@ -172,14 +179,34 @@ impl BotActor {
             return false;
         }
         self.answering = None;
-        self.job = Some(Job::Speaking {
-            until: Instant::now() + self.config.speaking_time,
-            reply: Reply {
-                text,
-                model: "aviso".to_string(),
-            },
+        self.speak(Reply {
+            text,
+            model: "aviso".to_string(),
         });
         true
+    }
+
+    fn speak(&mut self, reply: Reply) {
+        let mut speech = JoinSet::new();
+        match &self.speaker {
+            Some(speaker) => {
+                let limit = self.config.speech_timeout;
+                let speaking = speaker.speak(reply.text.clone(), self.bot.voice_id.clone());
+                speech.spawn(async move {
+                    timeout(limit, speaking)
+                        .await
+                        .context("la voz tardó demasiado")?
+                });
+            }
+            None => {
+                let time = self.config.speaking_time;
+                speech.spawn(async move {
+                    sleep(time).await;
+                    Ok(())
+                });
+            }
+        }
+        self.job = Some(Job::Speaking { speech, reply });
     }
 
     /// Cuanto más sociable, más responde. Al streamer también por lealtad, porque
@@ -218,20 +245,22 @@ impl BotActor {
         match (step, self.job.take()) {
             (JobStep::Thought(Ok(reply)), _) => {
                 self.last_error = None;
-                self.job = Some(Job::Speaking {
-                    until: Instant::now() + self.config.speaking_time,
-                    reply,
-                });
+                self.speak(reply);
             }
             (JobStep::Thought(Err(e)), _) => {
                 warn!(bot = %self.bot.name, "no se pudo generar la respuesta: {e:#}");
-                self.last_error = Some(e.to_string());
+                self.last_error = Some(format!("No pudo responder.\n{e}"));
                 if let Some((event, _)) = self.answering.take() {
                     self.maybe_remember(&event);
                 }
                 self.turns.release_turn(&self.bot.id);
             }
-            (JobStep::Spoke, Some(Job::Speaking { reply, .. })) => {
+            (JobStep::Spoke(speech), Some(Job::Speaking { reply, .. })) => {
+                // Sin voz, la respuesta se publica igual por escrito
+                if let Err(e) = speech {
+                    warn!(bot = %self.bot.name, "no se pudo hablar: {e:#}");
+                    self.last_error = Some(format!("No pudo hablar, respondió por escrito.\n{e}"));
+                }
                 self.counters.responses += 1;
                 if let (Some(memory), Some((event, named))) = (&self.memory, self.answering.take())
                 {
@@ -250,7 +279,7 @@ impl BotActor {
                     debug!(bot = %self.bot.name, "respuesta descartada: el motor se está apagando");
                 }
             }
-            (JobStep::Spoke, _) => unreachable!("Spoke solo sale de Job::Speaking"),
+            (JobStep::Spoke(_), _) => unreachable!("Spoke solo sale de Job::Speaking"),
         }
     }
 
@@ -289,9 +318,10 @@ async fn next_step(job: &mut Option<Job>) -> JobStep {
             Some(Err(e)) => Err(anyhow!("la generación falló: {e}")),
             None => Err(anyhow!("la generación no tenía ninguna tarea")),
         }),
-        Some(Job::Speaking { until, .. }) => {
-            sleep_until(*until).await;
-            JobStep::Spoke
-        }
+        Some(Job::Speaking { speech, .. }) => JobStep::Spoke(match speech.join_next().await {
+            Some(Ok(result)) => result,
+            Some(Err(e)) => Err(anyhow!("la voz falló: {e}")),
+            None => Err(anyhow!("la voz no tenía ninguna tarea")),
+        }),
     }
 }

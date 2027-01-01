@@ -22,3 +22,6 @@ target
 
 # Claves y contraseñas
 .env
+
+# Programas y voces descargados
+/voz/

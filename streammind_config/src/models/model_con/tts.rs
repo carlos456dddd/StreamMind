@@ -1,11 +1,10 @@
-use std::{env, path::PathBuf};
-
 use anyhow::anyhow;
 
 use crate::models::bots::Comprobations;
 
 #[derive(serde::Deserialize, Clone, Debug)]
 pub struct TtsConfig {
+    pub enabled: bool,
     pub engine: String,
     pub piper_binary: String,
     pub piper_models_dir: String,
@@ -25,21 +24,9 @@ impl Comprobations for TtsConfig {
     fn validate(&self) -> Result<(), Vec<anyhow::Error>> {
         let mut errors = vec![];
 
-        let g = env::current_dir().unwrap();
-
-        //No se puede hacer demasiado por el momento pero lo dejare así para que pase la prueva
-        match PathBuf::from([g.to_str().unwrap(), &self.piper_binary.as_str()].concat()).exists() {
-            true => {}
-            false => errors.push(anyhow!("La dirección de {}, no existe ", self.piper_binary)),
-        }
-        match PathBuf::from([g.to_str().unwrap(), &self.piper_models_dir.as_str()].concat())
-            .exists()
-        {
-            true => {}
-            false => errors.push(anyhow!(
-                "La dirección de {}, no existe ",
-                self.piper_models_dir
-            )),
+        // Que falten Piper o las voces no impide abrir la aplicación: sale un aviso en el panel
+        if self.engine != "piper" {
+            errors.push(anyhow!("engine = {} no está disponible, solo piper", self.engine));
         }
 
         match errors.is_empty() {

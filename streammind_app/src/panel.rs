@@ -9,6 +9,7 @@ use eframe::egui::{self, Align, Color32, Layout, RichText};
 use streammind_core::manager::bot_manager::BotManager;
 use streammind_events::{BotState, BotStatus, StreamEvent};
 use streammind_llm::{budget::Budget, usage::Usage};
+use streammind_voice::microphone::MicState;
 use tokio::{
     sync::{
         broadcast::{self, error::TryRecvError},
@@ -16,6 +17,8 @@ use tokio::{
     },
     time::{Instant, MissedTickBehavior, interval},
 };
+
+use crate::voice::Mic;
 
 const MAX_LINES: usize = 200;
 const REFRESH: Duration = Duration::from_millis(200);
@@ -79,6 +82,8 @@ pub struct Panel {
     storage: &'static str,
     budget: Option<Budget>,
     usage: watch::Receiver<Usage>,
+    mic: Option<Mic>,
+    problems: Vec<String>,
     error: Option<String>,
 }
 
@@ -89,6 +94,8 @@ impl Panel {
         storage: &'static str,
         budget: Option<Budget>,
         usage: watch::Receiver<Usage>,
+        mic: Option<Mic>,
+        problems: Vec<String>,
     ) -> Self {
         Self {
             events: manager.event_sender(),
@@ -100,6 +107,8 @@ impl Panel {
             storage,
             budget,
             usage,
+            mic,
+            problems,
             error: None,
         }
     }
@@ -231,7 +240,7 @@ impl Panel {
                         ui.weak(format!("Recuerdos: {memories}"));
                     }
                     if let Some(error) = &s.last_error {
-                        ui.colored_label(RED, format!("No pudo responder.\n{error}"));
+                        ui.colored_label(RED, error);
                     }
                 });
                 ui.add_space(4.0);
@@ -263,11 +272,41 @@ impl Panel {
             });
     }
 
+    fn mic_button(&self, ui: &mut egui::Ui) {
+        let Some(mic) = &self.mic else {
+            return;
+        };
+        let on = *mic.enabled.borrow();
+        let state = mic.state.borrow().clone();
+        let (text, color) = match &state {
+            _ if !on => ("Micrófono apagado", Color32::GRAY),
+            MicState::Off => ("Abriendo micrófono", AMBER),
+            MicState::Listening => ("Escuchando", GREEN),
+            MicState::Transcribing => ("Entendiendo", AMBER),
+            MicState::Failed(_) => ("Micrófono no disponible", RED),
+        };
+        let help = match &state {
+            MicState::Failed(reason) if on => reason.as_str(),
+            _ if on => "Pulsa para apagar el micrófono",
+            _ => "Pulsa para que los bots te escuchen",
+        };
+        let button =
+            egui::Button::new(RichText::new(text).color(color)).min_size(egui::vec2(150.0, 0.0));
+        if ui.add(button).on_hover_text(help).clicked() {
+            mic.enabled.send_replace(!on);
+        }
+        ui.separator();
+    }
+
     fn composer(&mut self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error {
             ui.colored_label(RED, error);
         }
+        for problem in &self.problems {
+            ui.colored_label(AMBER, problem);
+        }
         ui.horizontal(|ui| {
+            self.mic_button(ui);
             ui.selectable_value(&mut self.as_streamer, true, "Streamer");
             ui.selectable_value(&mut self.as_streamer, false, "Chat");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

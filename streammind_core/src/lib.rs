@@ -14,8 +14,10 @@ pub struct EngineConfig {
     pub response_timeout: Duration,
     /// Si es false, los bots no reciben lo que dicen los demás bots
     pub broadcast_bot_messages: bool,
-    /// Cuánto dura el estado Speaking. Provisional, hasta que exista la voz.
+    /// Cuánto dura el estado Speaking cuando no hay voz
     pub speaking_time: Duration,
+    /// Lo que puede durar como mucho una respuesta hablada
+    pub speech_timeout: Duration,
 }
 
 impl Default for EngineConfig {
@@ -27,6 +29,7 @@ impl Default for EngineConfig {
             response_timeout: Duration::from_secs(15),
             broadcast_bot_messages: true,
             speaking_time: Duration::from_millis(300),
+            speech_timeout: Duration::from_secs(30),
         }
     }
 }
