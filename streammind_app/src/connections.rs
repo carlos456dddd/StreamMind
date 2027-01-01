@@ -8,6 +8,7 @@ use std::{
 
 use eframe::egui::{self, Color32, RichText, TextEdit};
 use streammind_config::models::model_con::ai::ClaudeWork;
+use streammind_db::models::bots::Bot;
 
 use crate::{
     hub::{Hub, check_mysql},
@@ -38,6 +39,7 @@ pub struct Connections {
     path: PathBuf,
     /// Modelos de Ollama que usan los bots por su cuenta
     bot_models: Vec<String>,
+    first_bot: Option<Bot>,
     /// Lo que se ve en pantalla, guardado o no
     draft: Settings,
     saved: Settings,
@@ -51,11 +53,15 @@ pub struct Connections {
 }
 
 impl Connections {
-    pub fn new(hub: Arc<Hub>, settings: Settings, path: PathBuf, bot_models: Vec<String>) -> Self {
+    pub fn new(hub: Arc<Hub>, settings: Settings, path: PathBuf, bots: &[Bot]) -> Self {
+        let mut bot_models: Vec<String> = bots.iter().map(|b| b.model_name.clone()).collect();
+        bot_models.sort();
+        bot_models.dedup();
         Self {
             hub,
             path,
             bot_models,
+            first_bot: bots.first().cloned(),
             draft: settings.clone(),
             saved: settings,
             claude: Arc::default(),
@@ -304,6 +310,7 @@ impl Connections {
             (GREEN, "Guardado. Ya se está usando".into())
         });
         self.saved = self.draft.clone();
+        self.hub.load_local(&self.draft, self.first_bot.as_ref());
         if self.draft.use_claude {
             self.test_claude(ctx);
         }

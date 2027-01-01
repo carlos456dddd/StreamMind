@@ -209,6 +209,10 @@ impl Panel {
                     "PC: procesador {}%, memoria {}%",
                     usage.cpu_percent, usage.memory_percent
                 ));
+                if self.hub.is_loading() {
+                    ui.separator();
+                    ui.colored_label(AMBER, "Cargando el modelo local...");
+                }
                 if let Some(budget) = self.hub.budget() {
                     ui.separator();
                     let (spent, limit) = (budget.spent(), budget.limit());

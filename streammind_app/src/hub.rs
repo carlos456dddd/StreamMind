@@ -1,7 +1,10 @@
 //! Conecta los modelos según los ajustes y permite cambiarlos sin cerrar la aplicación.
 
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -9,11 +12,12 @@ use anyhow::{anyhow, bail};
 use sqlx::{Connection, MySqlConnection};
 use streammind_config::models::{config::AppConfig, model_con::ai::ClaudeWork};
 use streammind_core::bot::responder::{ReplyRequest, Responder, ResponseFuture};
+use streammind_db::models::bots::Bot;
 use streammind_llm::{
     budget::Budget,
     claude::Claude,
     ollama::{Ollama, OllamaOptions},
-    router::{Router, Work},
+    router::{Router, Work, context_tokens},
     usage::Usage,
 };
 use tokio::{sync::watch, time::timeout};
@@ -26,6 +30,8 @@ pub struct Hub {
     /// Es siempre el mismo: cambiar los ajustes no borra lo gastado
     budget: Budget,
     current: Mutex<Current>,
+    /// Cargas del modelo local en marcha
+    loading: AtomicUsize,
 }
 
 struct Current {
@@ -50,6 +56,7 @@ impl Hub {
                 responder: demo,
                 claude: false,
             }),
+            loading: AtomicUsize::new(0),
         }
     }
 
@@ -63,6 +70,32 @@ impl Hub {
 
     pub fn is_connected(&self) -> bool {
         self.current().responder.is_some()
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading.load(Ordering::Relaxed) > 0
+    }
+
+    /// Carga el modelo local en segundo plano, para que no falle el primer mensaje.
+    /// Solo el del primer bot: cargar varios llenaría la tarjeta gráfica.
+    pub fn load_local(self: &Arc<Self>, settings: &Settings, first_bot: Option<&Bot>) {
+        let (true, Some(bot)) = (settings.use_local, first_bot) else {
+            return;
+        };
+        let ollama = match self.ollama(settings) {
+            Ok(ollama) => ollama,
+            Err(e) => return tracing::warn!("no se cargó el modelo local: {e:#}"),
+        };
+        let model = ollama.model().unwrap_or(&bot.model_name).to_string();
+        let context = context_tokens(bot);
+        let hub = self.clone();
+        hub.loading.fetch_add(1, Ordering::Relaxed);
+        tokio::spawn(async move {
+            if let Err(e) = ollama.load(&model, context).await {
+                tracing::warn!("no se cargó el modelo local: {e:#}");
+            }
+            hub.loading.fetch_sub(1, Ordering::Relaxed);
+        });
     }
 
     /// El gasto, si Claude está conectado.
@@ -213,7 +246,10 @@ pub async fn check_mysql(mysql: &Mysql) -> Result<String, anyhow::Error> {
     Ok(if exists {
         "Conectado".into()
     } else {
-        format!("Conectado. La base «{}» no existe: se creará al abrir la aplicación, si ese usuario tiene permiso", mysql.database)
+        format!(
+            "Conectado. La base «{}» no existe: se creará al abrir la aplicación, si ese usuario tiene permiso",
+            mysql.database
+        )
     })
 }
 

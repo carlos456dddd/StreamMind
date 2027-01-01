@@ -109,9 +109,10 @@ fn main() -> Result<(), anyhow::Error> {
             )),
         }
     }
-    let mut bot_models: Vec<String> = bots.iter().map(|b| b.model_name.clone()).collect();
-    bot_models.sort();
-    bot_models.dedup();
+    if !demo {
+        hub.load_local(&settings, bots.first());
+    }
+    let connections = Connections::new(hub.clone(), settings, env_file, &bots);
 
     let limits = &config.bot_manager;
     let engine = EngineConfig {
@@ -153,7 +154,6 @@ fn main() -> Result<(), anyhow::Error> {
         ..Default::default()
     };
     problems.append(&mut voice.problems);
-    let connections = Connections::new(hub.clone(), settings, env_file, bot_models);
     let (app_manager, app_db, alerts) = (manager.clone(), db.clone(), config.ai.usage_alerts);
     let mic = voice.listen(&config, &manager);
     let result = eframe::run_native(

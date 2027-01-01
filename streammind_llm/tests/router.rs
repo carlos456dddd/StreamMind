@@ -17,7 +17,7 @@ use streammind_llm::{
     claude::Claude,
     ollama::{Ollama, OllamaOptions},
     prompt,
-    router::{Router, Work},
+    router::{Router, Work, context_tokens},
     usage::Usage,
 };
 use tokio::{
@@ -350,4 +350,19 @@ async fn el_modelo_elegido_sustituye_al_de_cada_bot() {
     let reply = r.respond(request(chat("hola"), false)).await.unwrap();
     assert_eq!(reply.model, "otro:1b");
     assert_eq!(seen.lock().unwrap()[0]["model"], "otro:1b");
+}
+
+#[tokio::test]
+async fn cargar_el_modelo_usa_el_mismo_contexto_que_responder() {
+    let (local, seen) = fake_ollama("200 OK", ok_body()).await;
+    let request = request(chat("hola"), false);
+    let (model, context) = (request.bot.model_name.clone(), context_tokens(&request.bot));
+    local.load(&model, context).await.unwrap();
+    router(None, Some(local)).respond(request).await.unwrap();
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0]["messages"], json!([]));
+    assert_eq!(seen[0]["model"], seen[1]["model"]);
+    assert_eq!(seen[0]["options"]["num_ctx"], seen[1]["options"]["num_ctx"]);
+    assert_eq!(seen[0]["keep_alive"], seen[1]["keep_alive"]);
 }

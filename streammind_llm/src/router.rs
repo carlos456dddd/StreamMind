@@ -2,6 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use anyhow::{anyhow, bail};
 use streammind_core::bot::responder::{Reply, ReplyRequest, Responder, ResponseFuture};
+use streammind_db::models::bots::Bot;
 use streammind_events::StreamEvent;
 use tokio::{sync::watch, time::timeout};
 use tracing::warn;
@@ -37,6 +38,11 @@ impl Work {
             _ => Self::Chat,
         }
     }
+}
+
+/// Contexto que se pide al modelo local para este bot.
+pub fn context_tokens(bot: &Bot) -> usize {
+    bot.max_ctx_tokens.unwrap_or(4096).max(512) as usize
 }
 
 /// Reparte las respuestas entre Claude y el modelo local. Si el elegido falla,
@@ -147,7 +153,7 @@ impl Inner {
             }),
             (Provider::Local, _, Some(local)) => {
                 let model = local.model().unwrap_or(&request.bot.model_name);
-                let context = request.bot.max_ctx_tokens.unwrap_or(4096).max(512) as usize;
+                let context = context_tokens(&request.bot);
                 Ok(Reply {
                     text: local.generate(model, context, prompt).await?,
                     model: model.to_string(),

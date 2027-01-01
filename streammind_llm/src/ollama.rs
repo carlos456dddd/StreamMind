@@ -6,6 +6,9 @@ use serde_json::json;
 
 use crate::prompt::Prompt;
 
+/// La primera carga tras instalar Ollama o encender la PC puede pasar del minuto.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
+
 #[derive(Debug, Clone)]
 pub struct OllamaOptions {
     pub host: String,
@@ -98,6 +101,30 @@ impl Ollama {
             .await
             .context("lo que contestó en esa dirección no es Ollama")?;
         Ok(list.models.into_iter().map(|m| m.name).collect())
+    }
+
+    /// Carga el modelo en memoria sin generar nada. `context_tokens` debe ser el mismo
+    /// que se use después, o Ollama lo volverá a cargar.
+    pub async fn load(&self, model: &str, context_tokens: usize) -> Result<(), anyhow::Error> {
+        let response = self
+            .http
+            .post(self.url("/api/chat"))
+            .timeout(LOAD_TIMEOUT)
+            .json(&json!({
+                "model": model,
+                "messages": [],
+                "stream": false,
+                "keep_alive": self.options.keep_alive,
+                "options": {"num_ctx": context_tokens},
+            }))
+            .send()
+            .await
+            .with_context(|| self.unreachable())?;
+        let status = response.status();
+        if !status.is_success() {
+            bail!("Ollama no pudo cargar {model}: {status}");
+        }
+        Ok(())
     }
 
     pub async fn generate(
